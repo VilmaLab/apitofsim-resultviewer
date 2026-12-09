@@ -1649,12 +1649,9 @@ def build_document(
                 render()
 
     def select_realization_range(low, high):
-        if (
-            type(low) is int
-            and type(high) is int
-            and ui.selector.start <= low <= high <= ui.selector.end
-        ):
-            apply_range((low, high))
+        if ui.selector.start <= low <= high <= ui.selector.end:
+            # The unit-step slider can send floats just above or below an index.
+            apply_range((round(low), round(high)))
 
     on_range_commit(
         doc, ui.selector, select_realization_range, name="realization_range_request"

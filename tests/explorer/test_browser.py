@@ -129,6 +129,27 @@ def test_realization_range_linger_and_release(monkeypatch, page):
         page.wait_for_function(f"{request}.tags[0] === 4")
 
 
+def test_realization_range_rounds_slider_steps(monkeypatch, page):
+    ids = list(range(1, 1001))
+    frames = cohort(ids, *(event(i, "escape", i, 1, 5) for i in ids))
+    with serve_explorer(monkeypatch, frames) as url:
+        page.goto(url)
+        page.get_by_label("Realizations pager", exact=True).check()
+        # Chrome can emit this value for the integer step displayed as 481.
+        page.evaluate("""() => {
+            const slider = [...Bokeh.documents[0]._all_models.values()]
+                .find(model => model.type === "RangeSlider")
+            slider.value = [1, 481.00000000000006]
+        }""")
+        expect(
+            page.get_by_text("481 selected / 1000 total realizations")
+        ).to_be_visible()
+        page.locator(".noUi-handle-upper").press("ArrowRight")
+        expect(
+            page.get_by_text("482 selected / 1000 total realizations")
+        ).to_be_visible()
+
+
 @pytest.fixture
 def explorer_server(monkeypatch):
     frames = cohort(

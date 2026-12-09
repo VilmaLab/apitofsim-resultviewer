@@ -158,6 +158,7 @@ def test_realization_pager_click_centers_range(monkeypatch, page):
         page.get_by_label("Realizations pager", exact=True).check()
         upper = page.locator(".noUi-handle-upper")
         rail = page.locator(".noUi-base")
+        expect(rail).to_be_visible()
         box = rail.bounding_box()
         handle = upper.bounding_box()
         y = box["y"] + box["height"] / 2

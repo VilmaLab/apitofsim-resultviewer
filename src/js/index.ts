@@ -38,22 +38,3 @@ window.addEventListener("DOMContentLoaded", () => {
     });
   }
 });
-
-// The Explorer retains its Bokeh document when HTMX replaces the navigation.
-document.addEventListener("htmx:afterSwap", () => {
-  const toggle = document.querySelector("#viewer-nav [role=switch]");
-  if (!toggle) return;
-  const bokeh = (
-    window as Window & {
-      Bokeh?: {
-        documents: Array<{
-          get_model_by_name(name: string): { active: boolean } | null;
-        }>;
-      };
-    }
-  ).Bokeh;
-  for (const doc of bokeh?.documents ?? []) {
-    const mode = doc.get_model_by_name("cluster_label_mode");
-    if (mode) mode.active = toggle.getAttribute("aria-checked") === "true";
-  }
-});

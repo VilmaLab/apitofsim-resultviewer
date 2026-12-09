@@ -360,12 +360,8 @@ def install_tree_controls(doc, ui, tree, names, counts, colors, display=None):
     ]
     ui.fate_facets.labels = ["Facet histories"]
 
-    def show_full(full, refresh=False):
-        nonlocal full_scopes, observed_scopes
-        if refresh:
-            view.text = make_html()
-            observed_scopes = list(scopes)
-            full_scopes = None
+    def show_full(full):
+        nonlocal full_scopes
         if full and full_scopes is None:
             view.text = make_html(full=True)
             full_scopes = list(scopes)

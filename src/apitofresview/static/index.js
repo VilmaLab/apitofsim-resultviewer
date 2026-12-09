@@ -30866,15 +30866,6 @@ ${expression ? 'Expression: "' + expression + '"\n\n' : ""}`, el);
       });
     }
   });
-  document.addEventListener("htmx:afterSwap", () => {
-    const toggle2 = document.querySelector("#viewer-nav [role=switch]");
-    if (!toggle2) return;
-    const bokeh = window.Bokeh;
-    for (const doc of bokeh?.documents ?? []) {
-      const mode = doc.get_model_by_name("cluster_label_mode");
-      if (mode) mode.active = toggle2.getAttribute("aria-checked") === "true";
-    }
-  });
 })();
 /*! Bundled license information:
 

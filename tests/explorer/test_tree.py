@@ -620,7 +620,7 @@ def test_browser_population_band_hover(tree_database, monkeypatch, page):
         expect(page.get_by_text("0.600", exact=True)).to_be_visible()
 
 
-def test_structure_labels_keep_tree_branches_and_selection(tree_database):
+def test_structure_labels_keep_tree_branch_ids(tree_database):
     from apitofresview.cluster_labels import ClusterLabel
 
     doc = Document()
@@ -632,11 +632,10 @@ def test_structure_labels_keep_tree_branches_and_selection(tree_database):
         )
         for i in (1, 2)
     }
-    session.build_document(tree_database, doc, 1, 1, structures=labels)
+    session.build_document(
+        tree_database, doc, 1, 1, structures=labels, structure_names=True
+    )
     tree = doc.get_model_by_name("fragmentation_tree")
-    original = tree.text
-    mode = doc.get_model_by_name("cluster_label_mode")
-    mode.active = True
     assert 'mode="static"' in tree.text
     assert 'mode="label"' not in tree.text
     check(doc, "Species populations").active = [0]
@@ -644,5 +643,3 @@ def test_structure_labels_keep_tree_branches_and_selection(tree_database):
     assert 'mode="label"' in legend.text
     for branch in ("10:1", "10:2"):
         assert f'data-branch="{branch}"' in tree.text
-    mode.active = False
-    assert tree.text == original

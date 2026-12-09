@@ -9,6 +9,11 @@ from html import escape
 class ClusterLabel:
     text: str
     html: str
+    label_html: str
+
+    @classmethod
+    def plain(cls, name):
+        return cls(name, escape(name), escape(name))
 
 
 def structure_labels(connection, ids=None):
@@ -22,7 +27,8 @@ def structure_labels(connection, ids=None):
     ).fetchall()
     result = {}
     for cluster, text, name, parts in rows:
-        pills = []
+        static_pills = []
+        label_pills = []
         for part in json.loads(parts):
             charge = int(part["charge"])
             magnitude = str(abs(charge)) if abs(charge) > 1 else ""
@@ -33,15 +39,21 @@ def structure_labels(connection, ids=None):
             formula += (magnitude + sign).translate(
                 str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
             )
-            pills.append(
-                f'<molecule-pill mode="static" charge="{charge}" count="{int(part["count"])}" '
-                f'common-name="{escape(part.get("common_name") or "")}">{escape(formula)}</molecule-pill>'
+            attributes = (
+                f'charge="{charge}" count="{int(part["count"])}" '
+                f'common-name="{escape(part.get("common_name") or "")}"'
             )
-        html = (
-            f'<span role="img" aria-label="{escape(text)}" title="{escape(name)}" '
-            'style="display:inline-flex;align-items:baseline;gap:2px;white-space:nowrap">'
-            + "".join(pills)
-            + "</span>"
+            for mode, pills in (("static", static_pills), ("label", label_pills)):
+                pills.append(
+                    f'<molecule-pill mode="{mode}" {attributes}>{escape(formula)}</molecule-pill>'
+                )
+        group = (
+            f'aria-label="{escape(text)}" '
+            'style="display:inline-flex;align-items:baseline;gap:2px;white-space:nowrap"'
         )
-        result[cluster] = ClusterLabel(text, html)
+        result[cluster] = ClusterLabel(
+            text,
+            f'<span role="img" title="{escape(name)}" {group}>{"".join(static_pills)}</span>',
+            f'<span role="group" {group}>{"".join(label_pills)}</span>',
+        )
     return result

@@ -13,8 +13,15 @@ class ExplorerLabels:
         if not structures:
             return
 
-        def register(name, text, html):
-            self.entries[name] = ClusterLabel(text, html)
+        formats = ("text", "html", "label_html")
+
+        def register(pattern, names, entries):
+            self.entries[pattern.format(*names)] = ClusterLabel(
+                *(
+                    pattern.format(*(getattr(entry, attr) for entry in entries))
+                    for attr in formats
+                )
+            )
 
         rows = db.db.execute(
             """select pathway_id, cluster_id, cluster_common_name, product1_id,
@@ -25,14 +32,10 @@ class ExplorerLabels:
         ).fetchall()
 
         def species(i, name):
-            entry = structures.get(i, ClusterLabel(name, escape(name)))
-            register(name, entry.text, entry.html)
-            register("→ " + name, "→ " + entry.text, "→ " + entry.html)
-            register(
-                f"{name} → {name}",
-                f"{entry.text} → {entry.text}",
-                f"{entry.html} → {entry.html}",
-            )
+            entry = structures.get(i, ClusterLabel.plain(name))
+            self.entries[name] = entry
+            register("→ {}", [name], [entry])
+            register("{} → {}", [name, name], [entry, entry])
             return entry
 
         for _, parent, name, first, left, q1, second, right, q2 in rows:
@@ -41,29 +44,22 @@ class ExplorerLabels:
                 species(first, left),
                 species(second, right),
             )
-            register(
-                f"{name} → {left} + {right}",
-                f"{a.text} → {b.text} + {c.text}",
-                f"{a.html} → {b.html} + {c.html}",
-            )
+            register("{} → {} + {}", [name, left, right], [a, b, c])
             charged = [(n, v) for n, v, q in [(left, b, q1), (right, c, q2)] if q]
             if charged:
+                names, entries = zip(*charged)
                 for prefix in ("", "→ "):
-                    register(
-                        prefix + " + ".join(n for n, _ in charged),
-                        prefix + " + ".join(v.text for _, v in charged),
-                        prefix + " + ".join(v.html for _, v in charged),
-                    )
+                    register(prefix + " + ".join(["{}"] * len(charged)), names, entries)
 
         if tree:
             # Build complete route descriptions through the tree's branch IDs.
             # Display strings never become keys for counts, colors or selection.
             variants = []
-            for attr in ("text", "html"):
+            for attr in formats:
 
                 def display(name):
                     return getattr(
-                        self.entries.get(name, ClusterLabel(name, escape(name))), attr
+                        self.entries.get(name, ClusterLabel.plain(name)), attr
                     )
 
                 formatted = replace(
@@ -82,7 +78,9 @@ class ExplorerLabels:
                 tree.leaf_labels()
                 | {("short", k): v for k, v in tree.short_labels().items()}
             ).items():
-                register(name, variants[0][key], variants[1][key])
+                self.entries[name] = ClusterLabel(
+                    *(variant[key] for variant in variants)
+                )
 
     def text(self, name):
         return (
@@ -92,6 +90,13 @@ class ExplorerLabels:
     def html(self, name):
         return (
             self.entries[name].html
+            if self.enabled and name in self.entries
+            else escape(name)
+        )
+
+    def label_html(self, name):
+        return (
+            self.entries[name].label_html
             if self.enabled and name in self.entries
             else escape(name)
         )

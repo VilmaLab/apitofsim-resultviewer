@@ -1204,7 +1204,7 @@ def build_document(
                 panels.append(
                     panel_notice(
                         (row_key, "empty"),
-                        f'<b title="{escape(display.text(tree_labels[row_name]), quote=True)}">{display.html(facet_names[row_name])}</b>: No recorded histories match this leaf in the selected range.',
+                        f'<b title="{escape(display.text(tree_labels[row_name]), quote=True)}">{display.label_html(facet_names[row_name])}</b>: No recorded histories match this leaf in the selected range.',
                         sizing_mode="stretch_width",
                         styles={"overflow-wrap": "anywhere"},
                     )
@@ -1220,7 +1220,7 @@ def build_document(
                     panels.append(
                         panel_notice(
                             (row_key, "empty"),
-                            f"<b>{display.html(row_name)}</b>: No realizations match the selected range.",
+                            f"<b>{display.label_html(row_name)}</b>: No realizations match the selected range.",
                         )
                     )
             member_events = events_for(positioned, members)
@@ -1448,7 +1448,7 @@ def build_document(
                 panels.append(
                     panel_notice(
                         (row_key, "facet"),
-                        f'<b title="{escape(display.text(tree_labels.get(row_name, row_name)), quote=True)}">{display.html(label)} (N={members.height})</b>',
+                        f'<b title="{escape(display.text(tree_labels.get(row_name, row_name)), quote=True)}">{display.label_html(label)} (N={members.height})</b>',
                         sizing_mode="stretch_width",
                         styles={"overflow-wrap": "anywhere"},
                     )
@@ -1514,13 +1514,19 @@ def build_document(
             top = max(value for _, value in population_plots)
             for chart, _ in population_plots:
                 update_reset_range(chart.y_range, 0, top)
-            entries = [
-                f'<span><span style="color:{species_colors[species]}" aria-hidden="true">■</span> '
-                f"{display.html(species_labels[species])}</span>"
-                for species in sorted(
-                    shown_species, key=lambda s: (s != cluster, species_labels[s], s)
+            entries = []
+            for species in sorted(
+                shown_species, key=lambda s: (s != cluster, species_labels[s], s)
+            ):
+                entry = (structures or {}).get(species)
+                label = (
+                    entry.label_html
+                    if display.enabled and entry
+                    else escape(species_labels[species])
                 )
-            ]
+                entries.append(
+                    f'<span><span style="color:{species_colors[species]}" aria-hidden="true">■</span> {label}</span>'
+                )
             panels.append(
                 panel_notice(
                     "species-legend",

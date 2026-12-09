@@ -17,5 +17,5 @@
             </option>
         {% endfor %}
     </select>
-    {% if selected_label %}{{ selected_label.html|safe }}{% endif %}
+    {% if selected_label and view != 'report' %}{{ selected_label.label_html|safe }}{% endif %}
 </form>

@@ -227,7 +227,7 @@ def render_details(
             )
             + "</tr>"
         )
-    label_html = display.html if display else escape
+    label_html = display.label_html if display else escape
     context = (
         f"<p>Realization #{member['realization_number']}<br>{label_html(member['simulated_pathway'])}</p>"
         if "simulated_pathway" in member

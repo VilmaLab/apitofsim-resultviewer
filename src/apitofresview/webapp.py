@@ -263,38 +263,11 @@ def paginated_report(
     experiment=None,
     cluster=None,
     size=DEFAULT_REPORT_PAGE_SIZE,
-    labels=None,
 ):
     """Return the total row count and one sorted page of a report."""
     offset = (page - 1) * size
     if report_type == "spectrogram":
-        if labels:
-            import pandas as pd
-            from apitofsim.plotting.spectrogram import get_intensities
-
-            runs = db.experiment_overview_query(experiment).fetchdf()
-            frames = [
-                get_intensities(
-                    db,
-                    experiment_id=run.experiment_run_id,
-                    cluster_id=cluster,
-                    is_single_pathway=run.is_single_pathway,
-                    include_product_id=True,
-                )
-                for run in runs.itertuples()
-            ]
-            if not frames:
-                return 0, pd.DataFrame()
-            df = pd.concat(frames)
-            for role in ("parent", "product"):
-                df[f"{role}_name"] = [
-                    labels[i].text if i in labels else name
-                    for i, name in zip(
-                        df[f"{role}_id"], df[f"{role}_name"], strict=True
-                    )
-                ]
-        else:
-            df = get_report(db, report_type)
+        df = get_report(db, report_type)
         if experiment is not None:
             df = df[df["experiment_run_id"] == experiment]
         if cluster is not None:
@@ -324,16 +297,6 @@ def paginated_report(
     for field, _ in sorters:
         if field not in columns:
             raise ValueError("Unknown sort field")
-    if labels:
-        # Sort the whole relation by the displayed text before paginating.
-        replacements = []
-        for field in relation.columns:
-            if field.endswith("_common_name"):
-                structure = field.removesuffix("_common_name") + "_structure_name"
-                if structure in columns:
-                    replacements.append(f"coalesce({structure}, {field}) as {field}")
-        if replacements:
-            relation = relation.select("* replace (" + ", ".join(replacements) + ")")
     if sorters:
         order = ", ".join(
             f"{quote_identifier(field)} {direction.upper()}"
@@ -493,7 +456,6 @@ async def report(request, params):
 @query_params(ReportDataParams)
 async def report_data(request, params):
     db = request.app.state.db
-    labels = request.app.state.structure_labels if uses_structures(request) else {}
     row_count, df = paginated_report(
         db,
         params.report,
@@ -502,31 +464,11 @@ async def report_data(request, params):
         experiment=params.experiment,
         cluster=params.cluster,
         size=params.size,
-        labels=labels,
     )
 
     last_page = max(1, ceil(row_count / params.size))
     data = df.to_json(orient="records")
     content = f'{{"last_page":{last_page},"last_row":{row_count},"data":{data}}}'
-    if labels:
-        fields = {}
-        used = set()
-        for field in df.columns:
-            if field.endswith("_common_name") or field in (
-                "parent_name",
-                "product_name",
-            ):
-                id_field = field.removesuffix("_name").removesuffix("_common") + "_id"
-                if id_field in df:
-                    fields[field] = id_field
-                    used.update(df[id_field].dropna())
-        metadata = json.dumps(
-            {
-                "fields": fields,
-                "html": {int(i): labels[i].html for i in used if i in labels},
-            }
-        )
-        content = content[:-1] + ',"cluster_labels":' + metadata + "}"
     return Response(content, media_type="application/json")
 
 

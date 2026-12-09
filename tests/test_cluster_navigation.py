@@ -71,7 +71,7 @@ def test_constituent_label_navigation(page, browser_database, tmp_path):
     shutil.copytree(browser_database, path)
     with ExperimentDatabase(path) as db:
         db.db.execute("""insert into cluster_structure(cluster_id,basis,graph,constituents,provenance)
-            values (1,'constituents','','[{"formula":"H2O","charge":0,"count":2}]','{}')""")
+            values (1,'constituents','','[{"formula":"H2O","common_name":"Water","charge":0,"count":2}]','{}')""")
         db.db.execute(
             """update experiment_config set config='{"lengths":[[1,2,3,4,5],"mm"]}' where id=1"""
         )
@@ -88,6 +88,9 @@ def test_constituent_label_navigation(page, browser_database, tmp_path):
         switch.click()
         expect(switch).to_have_attribute("aria-checked", "true")
         expect(page.locator("#cluster-select option:checked")).to_contain_text("(H₂O)₂")
+        companion = page.locator("#viewer-nav molecule-pill")
+        companion.get_by_role("button").hover()
+        expect(companion.get_by_role("tooltip")).to_have_text("Water")
         page.get_by_role("link", name="Bokeh", exact=True).click()
         pill = page.locator("#content molecule-pill")
         expect(pill).to_be_visible(timeout=30000)
@@ -96,7 +99,11 @@ def test_constituent_label_navigation(page, browser_database, tmp_path):
         page.get_by_label("Report:", exact=True).select_option(
             "experiment-cluster-report"
         )
-        expect(page.locator("#report-table molecule-pill").first).to_be_visible()
+        common_name = page.locator(
+            '#report-table .tabulator-cell[tabulator-field="cluster_common_name"]'
+        )
+        expect(common_name.get_by_text("Parent", exact=True)).to_be_visible()
+        expect(page.locator("molecule-pill")).to_have_count(0)
         expect(switch).to_have_attribute("aria-checked", "true")
         switch.click()
         expect(page.locator("#report-table molecule-pill")).to_have_count(0)

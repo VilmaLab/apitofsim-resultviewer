@@ -19,6 +19,7 @@ def _installed_assets():
                 name="frontend",
                 inputs=(),
                 outputs=(
+                    "apitofresview/static/components/molecule-pill.js",
                     "apitofresview/static/index.js",
                     "apitofresview/static/index.css",
                 ),
@@ -41,6 +42,7 @@ else:
                     "src/apitofresview/templates/**",
                 ),
                 outputs=(
+                    "src/apitofresview/static/components/molecule-pill.js",
                     "src/apitofresview/static/index.js",
                     "src/apitofresview/static/index.css",
                 ),

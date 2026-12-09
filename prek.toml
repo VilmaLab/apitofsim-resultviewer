@@ -1,4 +1,4 @@
-exclude = { glob = ["src/apitofresview/static/index.css", "src/apitofresview/static/index.js"] }
+exclude = { glob = ["src/apitofresview/static/index.css", "src/apitofresview/static/index.js", "src/apitofresview/static/components/*.js"] }
 
 [[repos]]
 repo = "https://github.com/astral-sh/ruff-pre-commit"

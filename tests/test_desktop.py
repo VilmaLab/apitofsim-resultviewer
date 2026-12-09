@@ -30,6 +30,7 @@ def test_installed_assets_are_validation_only():
     plan = _installed_assets()
     assert plan.source is False
     assert plan.steps[0].outputs == (
+        "apitofresview/static/components/molecule-pill.js",
         "apitofresview/static/index.js",
         "apitofresview/static/index.css",
     )

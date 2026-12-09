@@ -2,7 +2,7 @@
 // right to left, then move each box up in five-pixel diagonal steps until
 // it clears the placed labels and the spectrum. Recompute in screen space.
 cancelAnimationFrame(source._labelFrame);
-source._labelFrame = requestAnimationFrame(() => {
+source._labelFrame = requestAnimationFrame(async () => {
   const width = plot.inner_width,
     height = plot.inner_height;
   const xmin = plot.x_range.start,
@@ -11,6 +11,33 @@ source._labelFrame = requestAnimationFrame(() => {
     ymax = plot.y_range.end;
   if (!(width > 0 && height > 0 && xmax > xmin && ymax > ymin)) return;
   const data = source.data;
+  const view = Bokeh.index.find_one(plot);
+  // Canvas exports retain the Unicode text glyph. On screen, cover that glyph
+  // with the corresponding measured group of static pills.
+  if (!source._pills && data.html.some(Boolean) && view) {
+    source._pills = data.html.map((html) => {
+      if (!html) return null;
+      const node = document.createElement("span");
+      node.innerHTML = html; // structure_labels escapes every database value
+      node.style.cssText =
+        "position:absolute;pointer-events:none;white-space:nowrap;transform-origin:bottom left;transform:translateY(-100%) rotate(-45deg);background:white;font:10pt sans-serif";
+      view.canvas_view.overlays_el.appendChild(node);
+      return node;
+    });
+    await customElements.whenDefined("molecule-pill");
+    await Promise.all(
+      source._pills.flatMap((node) =>
+        node
+          ? Array.from(
+              node.querySelectorAll("molecule-pill"),
+              (p) => p.updateComplete,
+            )
+          : [],
+      ),
+    );
+  }
+  for (const node of source._pills ?? [])
+    if (node) node.style.visibility = "hidden";
   const context = document.createElement("canvas").getContext("2d");
   context.font = "10pt sans-serif";
   const c = Math.SQRT1_2;
@@ -66,9 +93,14 @@ source._labelFrame = requestAnimationFrame(() => {
     const [rx, ry] = rotate(px, py);
     const metrics = context.measureText(data.text[i]);
     // Padding covers glyph bearings, descenders, and a gap between labels.
-    const w = metrics.width + 4;
+    const node = source._pills?.[i];
+    if (node) node.style.minWidth = Math.ceil(metrics.width + 2) + "px";
+    const w = Math.max(metrics.width, node?.offsetWidth ?? 0) + 4;
     const h =
-      metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent + 4;
+      Math.max(
+        metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent,
+        node?.offsetHeight ?? 0,
+      ) + 4;
     let offset = 5,
       box;
     while (true) {
@@ -86,6 +118,11 @@ source._labelFrame = requestAnimationFrame(() => {
     }
     boxes.push(box);
     const [lx, ly] = unrotate(rx + offset, ry + offset);
+    if (node) {
+      node.style.left = view.frame.bbox.left + lx + "px";
+      node.style.top = view.frame.bbox.bottom - ly + "px";
+      node.style.visibility = "visible";
+    }
     x[i] = dx(lx);
     y[i] = dy(ly);
     xs.push([data.mass[i], data.mass[i], dx(lx + 5)]);

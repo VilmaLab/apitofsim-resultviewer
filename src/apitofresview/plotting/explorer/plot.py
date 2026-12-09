@@ -4,6 +4,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from textwrap import fill
 
+from html import escape
+
 import polars as pl
 from bokeh.events import MouseMove, Pan, PanEnd, PanStart
 from bokeh.core.property.descriptors import UnsetValueError
@@ -700,7 +702,7 @@ def _event_plot(
                     "<span>Type</span>", "<span>Species / type</span>"
                 ).replace(
                     "<span>@type</span>",
-                    "<span>@current_cluster_name<br>@type</span>",
+                    "<span>@species_html{safe}<br>@type</span>",
                 )
                 if tree
                 else EVENT_TOOLTIP
@@ -865,7 +867,18 @@ def _event_plot(
             pl.col("realization_number").alias("realization"),
             "type",
             "event_number",
-            *(["current_cluster_name"] if tree else []),
+            *(
+                [
+                    pl.col("species_html")
+                    if "species_html" in events.columns
+                    else pl.col("current_cluster_name")
+                    .map_elements(escape, return_dtype=pl.String)
+                    .alias("species_html"),
+                    "current_cluster_name",
+                ]
+                if tree
+                else []
+            ),
             (pl.col("t") * 1e9).alias("time_ns"),
             (pl.col("z") * 1000).alias("axial_distance"),
             pl.Series("color", [event_colors[k] for k in events["event_group"]]),

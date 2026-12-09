@@ -1399,7 +1399,9 @@ def test_explorer_entry_point_passes_layout(monkeypatch, layout):
     )
     db = object()
     explorer_bokeh(db, doc, layout=layout)
-    assert calls == [((db, doc, 3, 7), {"layout": layout})]
+    assert calls == [((db, doc, 3, 7), {"layout": layout, "structure_names": False})]
+    explorer_bokeh(db, doc, layout=layout, structure_names=True)
+    assert calls[-1][1]["structure_names"] is True
 
 
 def test_invalid_explorer_layout():

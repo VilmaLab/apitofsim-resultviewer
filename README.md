@@ -4,6 +4,8 @@ Read-only web viewer for APi-ToF simulation results.
 
 🤖 LLM generated.
 
+Cluster labels use their input names by default. When the database contains constituent structures, turn on **Label clusters with constituent structure** in the top bar to show formulas in selectors, reports and plots. Clusters without a constituent structure keep their input names. The page URL records the selected mode.
+
 ## Installing
 
 Download the build for your platform from the

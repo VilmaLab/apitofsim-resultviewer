@@ -103,13 +103,20 @@ def _cells(
     rowspan=1,
     after=False,
     shared_selected=False,
+    display=None,
 ):
     kind = escape(event["type"])
     if event["type"] == "fragmentation":
         pathway = escape(
             event.get("event_pathway") or "Unknown fragmentation", quote=True
         )
-        daughter = escape(event.get("daughter") or "Unknown charged daughter")
+        daughter = (display.html if display else escape)(
+            event.get("daughter") or "Unknown charged daughter"
+        )
+        if display:
+            pathway = escape(
+                display.text(event.get("event_pathway") or "Unknown fragmentation")
+            )
         kind = f'<span title="{pathway}">→ {daughter}</span>'
     if clickable:
         kind = (
@@ -177,6 +184,7 @@ def render_details(
     summarise_energy=True,
     *,
     window=None,
+    display=None,
 ):
     if realization.is_empty():
         return "<p><em>Click an event to inspect its realization.</em></p>"
@@ -212,16 +220,18 @@ def render_details(
                 motion_columns,
                 detail_columns,
                 clickable=True,
+                display=display,
                 rowspan=2 if event["id"] in paired else 1,
                 after=after,
                 shared_selected=event["id"] == selected_pair,
             )
             + "</tr>"
         )
+    label_html = display.html if display else escape
     context = (
-        f"<p>Realization #{member['realization_number']}<br>{escape(member['simulated_pathway'])}</p>"
+        f"<p>Realization #{member['realization_number']}<br>{label_html(member['simulated_pathway'])}</p>"
         if "simulated_pathway" in member
-        else f"<p><em>{escape(member.get('fate_label', member['fate']))}</em></p>"
+        else f"<p><em>{label_html(member.get('fate_label', member['fate']))}</em></p>"
     )
     if "provenance" in events.columns:
         diagnostics = set(events["provenance"].drop_nulls().unique()) - {"persisted"}
@@ -260,7 +270,7 @@ def render_details(
     )
 
 
-def render_choices(events, radial=True, summarise_energy=True):
+def render_choices(events, radial=True, summarise_energy=True, *, display=None):
     headings, motion_columns, detail_columns = _columns(
         events, radial, summarise_energy
     )
@@ -271,7 +281,7 @@ def render_choices(events, radial=True, summarise_energy=True):
             f'data-event="{escape(str(event["id"]))}">'
             f'<td><button type="button" aria-label="Inspect event #{escape(str(event["id"]))} '
             f'in realization #{event["realization_number"]}">{event["realization_number"]}</button></td>'
-            + _cells(event, radial, motion_columns, detail_columns)
+            + _cells(event, radial, motion_columns, detail_columns, display=display)
             + "</tr>"
         )
     return (

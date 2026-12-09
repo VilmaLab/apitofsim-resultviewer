@@ -228,6 +228,29 @@ def create_controls(
         margin=(5, 10),
         visible=False,
     )
+    doc.js_on_event(
+        DocumentReady,
+        CustomJS(
+            args=dict(slider=selector),
+            code="""
+                const rail = Bokeh.index.find_one(slider)?.shadow_el.querySelector(".noUi-base");
+                if (!rail) return;
+                rail.onpointerdown = event => {
+                    if (slider.disabled || !event.isPrimary || event.button !== 0 ||
+                        event.target.closest(".noUi-handle, .noUi-connect")) return;
+                    const {left, width} = rail.getBoundingClientRect();
+                    if (!width) return;
+                    const fraction = (event.clientX - left) / width;
+                    const center = slider.start + fraction * (slider.end - slider.start);
+                    const [low, high] = slider.value.map(Math.round);
+                    const span = high - low;
+                    const desiredStart = Math.round(center - span / 2);
+                    const start = Math.max(slider.start, Math.min(desiredStart, slider.end - span));
+                    slider.value = [start, start + span];
+                };
+            """,
+        ),
+    )
     details = Div(
         text=initial_details,
         sizing_mode="stretch_width",

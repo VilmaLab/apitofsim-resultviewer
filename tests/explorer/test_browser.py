@@ -150,6 +150,37 @@ def test_realization_range_rounds_slider_steps(monkeypatch, page):
         ).to_be_visible()
 
 
+def test_realization_pager_click_centers_range(monkeypatch, page):
+    ids = list(range(1, 21))
+    frames = cohort(ids, *(event(i, "escape", i, 1, 5) for i in ids))
+    with serve_explorer(monkeypatch, frames) as url:
+        page.goto(url)
+        page.get_by_label("Realizations pager", exact=True).check()
+        upper = page.locator(".noUi-handle-upper")
+        rail = page.locator(".noUi-base")
+        box = rail.bounding_box()
+        handle = upper.bounding_box()
+        y = box["y"] + box["height"] / 2
+        page.mouse.move(handle["x"] + handle["width"] / 2, y)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] * 3 / 19, y)
+        page.mouse.up()
+        expect(page.get_by_text("4 selected / 20 total realizations")).to_be_visible()
+
+        # A four-realization window centers between its two middle indices.
+        for fraction, low, high in [(0.5, 9, 12), (0.99, 17, 20), (0.01, 1, 4)]:
+            rail.click(position={"x": box["width"] * fraction, "y": box["height"] / 2})
+            expect(page.get_by_text(f"{low} .. {high}", exact=True)).to_be_visible()
+            page.wait_for_function(
+                """([low, high]) => {
+                const request = Bokeh.documents[0].get_model_by_name("realization_range_request")
+                const [sequence, start, end] = JSON.parse(request.text)
+                return start === low && end === high && request.tags[0] === sequence
+            }""",
+                arg=[low, high],
+            )
+
+
 @pytest.fixture
 def explorer_server(monkeypatch):
     frames = cohort(

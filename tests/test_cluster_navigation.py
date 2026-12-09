@@ -82,12 +82,14 @@ def test_constituent_label_navigation(page, browser_database, tmp_path):
         )
     with serve_database(path) as url:
         page.goto(url + "/experiment/cluster/spectrogram?experiment=1&cluster=1")
-        switch = page.get_by_role(
-            "switch", name="Label clusters with constituent structure"
-        )
-        expect(switch).to_have_attribute("aria-checked", "false")
-        switch.click()
-        expect(switch).to_have_attribute("aria-checked", "true")
+        labels = page.get_by_role("group", name="Cluster labels")
+        input_name = labels.get_by_role("link", name="Input name")
+        formula = labels.get_by_role("link", name="Constituent formula")
+        expect(input_name).to_have_attribute("aria-current", "true")
+        before = labels.bounding_box()
+        formula.click()
+        expect(formula).to_have_attribute("aria-current", "true")
+        assert labels.bounding_box() == before
         expect(page.locator("#cluster-select option:checked")).to_contain_text("(H₂O)₂")
         companion = page.locator("#viewer-nav molecule-pill")
         companion.get_by_role("button").hover()
@@ -105,8 +107,8 @@ def test_constituent_label_navigation(page, browser_database, tmp_path):
         )
         expect(common_name.get_by_text("Parent", exact=True)).to_be_visible()
         expect(page.locator("molecule-pill")).to_have_count(0)
-        expect(switch).to_have_attribute("aria-checked", "true")
-        switch.click()
+        expect(formula).to_have_attribute("aria-current", "true")
+        input_name.click()
         expect(page.locator("#report-table molecule-pill")).to_have_count(0)
         expect(page.locator("#cluster-select option:checked")).to_contain_text("Parent")
         page.get_by_role("link", name="Explorer", exact=True).click()
@@ -116,8 +118,9 @@ def test_constituent_label_navigation(page, browser_database, tmp_path):
             .locator("..")
         )
         for structures in (False, True, False):
-            if switch.get_attribute("aria-checked") != str(structures).lower():
-                switch.click()
+            choice = formula if structures else input_name
+            if choice.get_attribute("aria-current") != "true":
+                choice.click()
             expect(page.get_by_label("Cluster:", exact=True)).to_have_value("1")
             page.get_by_label("Species populations", exact=True).check()
             if structures:

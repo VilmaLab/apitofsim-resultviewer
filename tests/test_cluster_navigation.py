@@ -71,7 +71,8 @@ def test_constituent_label_navigation(page, browser_database, tmp_path):
     shutil.copytree(browser_database, path)
     with ExperimentDatabase(path) as db:
         db.db.execute("""insert into cluster_structure(cluster_id,basis,graph,constituents,provenance)
-            values (1,'constituents','','[{"formula":"H2O","common_name":"Water","charge":0,"count":2}]','{}')""")
+            values (1,'constituents','','[{"formula":"H2O","common_name":"Water","charge":0,"count":2}]','{}'),
+                   (2,'constituents','','[{"formula":"NH4","common_name":"Ammonium","charge":1,"count":1}]','{}')""")
         db.db.execute(
             """update experiment_config set config='{"lengths":[[1,2,3,4,5],"mm"]}' where id=1"""
         )
@@ -92,7 +93,7 @@ def test_constituent_label_navigation(page, browser_database, tmp_path):
         companion.get_by_role("button").hover()
         expect(companion.get_by_role("tooltip")).to_have_text("Water")
         page.get_by_role("link", name="Bokeh", exact=True).click()
-        pill = page.locator("#content molecule-pill")
+        pill = page.locator('#content molecule-pill[common-name="Water"]')
         expect(pill).to_be_visible(timeout=30000)
         expect(pill).to_have_attribute("count", "2")
         page.get_by_role("link", name="Report", exact=True).last.click()
@@ -120,8 +121,18 @@ def test_constituent_label_navigation(page, browser_database, tmp_path):
             expect(page.get_by_label("Cluster:", exact=True)).to_have_value("1")
             page.get_by_label("Species populations", exact=True).check()
             if structures:
-                expect(legend.locator("molecule-pill")).to_be_visible()
+                expect(
+                    legend.locator('molecule-pill[common-name="Water"]')
+                ).to_be_visible()
                 expect(legend).to_contain_text("H₂O")
+                pathway = page.locator("#explorer-frame label").filter(
+                    has=page.locator('molecule-pill[common-name="Ammonium"]')
+                )
+                expect(pathway).to_be_visible()
+                counts = pathway.evaluate("""label => [...label.querySelectorAll('span')]
+                    .map(span => getComputedStyle(span, '::after').content)
+                    .filter(content => content.includes('(1)'))""")
+                assert len(counts) == 1
             else:
                 expect(legend).to_contain_text("Parent")
                 expect(legend.locator("molecule-pill")).to_have_count(0)

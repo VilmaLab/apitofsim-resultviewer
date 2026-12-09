@@ -127,7 +127,7 @@ def create_controls(
         ""
         if tree_mode
         else "\n".join(
-            f'label:nth-child({i + 1}) span::after {{ content: " ({fate_counts[name]})"; font-style: italic; }}'
+            f'label:nth-child({i + 1}) > span::after {{ content: " ({fate_counts[name]})"; font-style: italic; }}'
             for i, name in enumerate(fate_names)
         )
     )

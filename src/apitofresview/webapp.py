@@ -414,17 +414,6 @@ async def select_experiment(request):
     return RedirectResponse(url_with(request, route, **params))
 
 
-async def comparison(request):
-    return templates.TemplateResponse(
-        request,
-        "comparison.html",
-        {
-            "section": "comparison",
-            "route": "comparison",
-        },
-    )
-
-
 @query_params(ReportPageParams)
 async def report(request, params):
     experiment = params.experiment
@@ -848,7 +837,6 @@ def create_app(
                 "/experiment/cluster/realizations", realizations, name="realizations"
             ),
             Route("/experiment/cluster/explorer", explorer, name="explorer"),
-            Route("/comparison", comparison, name="comparison"),
             Mount(
                 "/static", StaticFiles(directory=_resource_dir("static")), name="static"
             ),

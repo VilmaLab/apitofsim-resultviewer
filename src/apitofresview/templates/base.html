@@ -18,8 +18,7 @@
         <nav
             class="bg-black text-white top-0 left-0 w-full text-center z-10 small-caps tracking-wider flex flex-wrap items-center"
         >
-            {% for name, label in [ ('overview', 'Overview'), ('experiment',
-            'Single experiment'), ('comparison', 'Experiment comparison'), ] %}
+            {% for name, label in [('overview', 'Overview'), ('experiment', 'Single experiment')] %}
             <div
                 class="p-2 px-4 hover:bg-sky-800 {% if section == name %}bg-sky-800{% endif %}"
             >

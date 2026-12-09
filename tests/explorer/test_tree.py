@@ -625,7 +625,11 @@ def test_structure_labels_keep_tree_branches_and_selection(tree_database):
 
     doc = Document()
     labels = {
-        i: ClusterLabel("H₂O", '<molecule-pill mode="static">H₂O</molecule-pill>')
+        i: ClusterLabel(
+            "H₂O",
+            '<molecule-pill mode="static">H₂O</molecule-pill>',
+            '<molecule-pill mode="label">H₂O</molecule-pill>',
+        )
         for i in (1, 2)
     }
     session.build_document(tree_database, doc, 1, 1, structures=labels)
@@ -633,7 +637,11 @@ def test_structure_labels_keep_tree_branches_and_selection(tree_database):
     original = tree.text
     mode = doc.get_model_by_name("cluster_label_mode")
     mode.active = True
-    assert "<molecule-pill" in tree.text
+    assert 'mode="static"' in tree.text
+    assert 'mode="label"' not in tree.text
+    check(doc, "Species populations").active = [0]
+    legend = doc.get_model_by_name("species_legend")
+    assert 'mode="label"' in legend.text
     for branch in ("10:1", "10:2"):
         assert f'data-branch="{branch}"' in tree.text
     mode.active = False

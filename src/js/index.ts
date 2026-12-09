@@ -23,29 +23,7 @@ AlpineModule.start();
 window.addEventListener("DOMContentLoaded", () => {
   const el = document.querySelector<HTMLElement>("#report-table");
   if (el && el.dataset.url) {
-    let labels:
-      | { fields: Record<string, string>; html: Record<string, string> }
-      | undefined;
     new Tabulator(el, {
-      ajaxResponse(_url, _params, response) {
-        labels = response.cluster_labels;
-        return response;
-      },
-      autoColumnsDefinitions(columns = []) {
-        for (const column of columns) {
-          const idField = labels?.fields[column.field!];
-          if (!idField) continue;
-          column.formatter = (cell) => {
-            const node = document.createElement("span");
-            const pills = labels?.html[cell.getData()[idField]];
-            if (pills)
-              node.innerHTML = pills; // escaped markup from structure_labels
-            else node.textContent = cell.getValue();
-            return node;
-          };
-        }
-        return columns;
-      },
       ajaxURL: el.dataset.url,
       autoColumns: true,
       columnDefaults: {

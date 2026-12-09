@@ -62,3 +62,56 @@ def test_switch_experiment_with_selected_cluster(
         expect(page.get_by_label("Cluster:")).to_have_value("")
 
     assert_clean_browser(*errors)
+
+
+def test_constituent_label_navigation(page, browser_database, tmp_path):
+    from tests.arrow_fixtures import event, publish_events
+
+    path = tmp_path / "labels.apitofsim"
+    shutil.copytree(browser_database, path)
+    with ExperimentDatabase(path) as db:
+        db.db.execute("""insert into cluster_structure(cluster_id,basis,graph,constituents,provenance)
+            values (1,'constituents','','[{"formula":"H2O","charge":0,"count":2}]','{}')""")
+        db.db.execute(
+            """update experiment_config set config='{"lengths":[[1,2,3,4,5],"mm"]}' where id=1"""
+        )
+        db.begin_execution(1, 1, 1, [1], result_id=1, recorded=True)
+        publish_events(
+            db, [event(1, 0, 0, "init", 0, 0), event(1, 0, 1, "escape", 1, 0.01)]
+        )
+    with serve_database(path) as url:
+        page.goto(url + "/experiment/cluster/spectrogram?experiment=1&cluster=1")
+        switch = page.get_by_role(
+            "switch", name="Label clusters with constituent structure"
+        )
+        expect(switch).to_have_attribute("aria-checked", "false")
+        switch.click()
+        expect(switch).to_have_attribute("aria-checked", "true")
+        expect(page.locator("#cluster-select option:checked")).to_contain_text("(H₂O)₂")
+        page.get_by_role("link", name="Bokeh", exact=True).click()
+        pill = page.locator("#content molecule-pill")
+        expect(pill).to_be_visible(timeout=30000)
+        expect(pill).to_have_attribute("count", "2")
+        page.get_by_role("link", name="Report", exact=True).last.click()
+        page.get_by_label("Report:", exact=True).select_option(
+            "experiment-cluster-report"
+        )
+        expect(page.locator("#report-table molecule-pill").first).to_be_visible()
+        expect(switch).to_have_attribute("aria-checked", "true")
+        switch.click()
+        expect(page.locator("#report-table molecule-pill")).to_have_count(0)
+        expect(page.locator("#cluster-select option:checked")).to_contain_text("Parent")
+        page.get_by_role("link", name="Explorer", exact=True).click()
+        plot = "Bokeh.documents[0]?.get_model_by_name('events')"
+        page.wait_for_function(f"window.Bokeh && {plot}?.x_range.end > 0")
+        page.evaluate(
+            f"window.originalPlot = {plot}; originalPlot.x_range.start += 0.25"
+        )
+        start = page.evaluate("originalPlot.x_range.start")
+        switch.click()
+        expect(switch).to_have_attribute("aria-checked", "true")
+        page.wait_for_function(
+            "Bokeh.documents[0].get_model_by_name('cluster_label_mode').active"
+        )
+        assert page.evaluate(f"{plot} === originalPlot")
+        assert page.evaluate("originalPlot.x_range.start") == start

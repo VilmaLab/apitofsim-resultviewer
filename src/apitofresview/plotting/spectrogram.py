@@ -23,7 +23,11 @@ def matplotlib_spectrogram(df, *, labels=True, scale=None):
     plot = plot.opts(xlim=xlim, ylim=ylim, initial_hooks=[fix_limits])
     if labels and not peaks.empty:
         names = holoviews.Labels(
-            (peaks["atomic_mass"], peaks["intensity"], peaks["product_name"]),
+            (
+                peaks["atomic_mass"],
+                peaks["intensity"],
+                peaks.get("product_label", peaks["product_name"]),
+            ),
             plot.kdims + plot.vdims,
             "Product",
         ).opts(xlim=xlim, ylim=ylim, initial_hooks=[fix_limits])
@@ -32,7 +36,8 @@ def matplotlib_spectrogram(df, *, labels=True, scale=None):
     return holoviews.render(plot.opts(fig_inches=fig_inches, aspect=aspect))
 
 
-def bokeh_labels(figure, df):
+def bokeh_labels(figure, df, structures=None):
+    from bokeh.core.properties import value
     from bokeh.events import DocumentReady
     from bokeh.models import ColumnDataSource, CustomJS
 
@@ -43,7 +48,12 @@ def bokeh_labels(figure, df):
         dict(
             mass=peaks["atomic_mass"].tolist(),
             intensity=peaks["intensity"].tolist(),
-            text=peaks["product_name"].tolist(),
+            text=peaks.get("product_label", peaks["product_name"]).tolist(),
+            html=[
+                structures[i].html if i in structures else "" for i in peaks.product_id
+            ]
+            if structures
+            else [""] * len(peaks),
             x=peaks["atomic_mass"].tolist(),
             y=peaks["intensity"].tolist(),
         ),
@@ -69,7 +79,7 @@ def bokeh_labels(figure, df):
         text_align="left",
         text_baseline="bottom",
         text_font_size="10pt",
-        text_font="sans-serif",
+        text_font=value("sans-serif"),
         text_color="black",
         level="annotation",
     )

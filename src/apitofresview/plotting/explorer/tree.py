@@ -254,10 +254,12 @@ class ExecutionTree:
         )
 
 
-def install_tree_controls(doc, ui, tree, names, counts, colors):
+def install_tree_controls(doc, ui, tree, names, counts, colors, display=None):
     """Native folding preserves expansion while Bokeh owns leaf selection."""
     from workingtitle.bokeh.widgets import checkbox
 
+    label_text = display.text if display else str
+    label_html = display.html if display else escape
     indices = {name: i for i, name in enumerate(names)}
     labels = tree.leaf_labels()
     scopes = [("root", "Initial cluster")]
@@ -281,7 +283,7 @@ def install_tree_controls(doc, ui, tree, names, counts, colors):
         if not full and not selected and key != "root":
             return "", leaves
         if children and key != "root":
-            scopes.append((key, label))
+            scopes.append((key, label_text(label)))
         value = ",".join(map(str, leaves))
         color = colors.get(key)
         if children and key != "root":
@@ -296,7 +298,7 @@ def install_tree_controls(doc, ui, tree, names, counts, colors):
             else ""
         )
         text = tree.short_label(key, label)
-        control = f'<label title="{escape(label, quote=True)}"><input type="checkbox" data-leaves="{value}" checked> {swatch}{escape(text)} <i>({selected})</i></label>'
+        control = f'<label title="{escape(label_text(label), quote=True)}"><input type="checkbox" data-leaves="{value}" checked> {swatch}{label_html(text)} <i>({selected})</i></label>'
         observed = str(selected > 0 or key == "root").lower()
         hidden = "" if selected or key == "root" else " hidden"
         if not children:
@@ -304,7 +306,7 @@ def install_tree_controls(doc, ui, tree, names, counts, colors):
                 f'<div class="tree-leaf" data-observed="{observed}"{hidden}>{control}</div>',
                 leaves,
             )
-        button = f'<button type="button" data-scope="{key}" aria-label="Cumulative from {escape(label, quote=True)}" title="Cumulative from {escape(label, quote=True)}" aria-pressed="{str(key == "root").lower()}">{icon}</button>'
+        button = f'<button type="button" data-scope="{key}" aria-label="Cumulative from {escape(label_text(label), quote=True)}" title="Cumulative from {escape(label_text(label), quote=True)}" aria-pressed="{str(key == "root").lower()}">{icon}</button>'
         return (
             f'<details open data-branch="{key}" data-observed="{observed}"{hidden}><summary>{control}{button}</summary><div class="tree-children">{content}</div></details>',
             leaves,
@@ -358,8 +360,12 @@ def install_tree_controls(doc, ui, tree, names, counts, colors):
     ]
     ui.fate_facets.labels = ["Facet histories"]
 
-    def show_full(full):
-        nonlocal full_scopes
+    def show_full(full, refresh=False):
+        nonlocal full_scopes, observed_scopes
+        if refresh:
+            view.text = make_html()
+            observed_scopes = list(scopes)
+            full_scopes = None
         if full and full_scopes is None:
             view.text = make_html(full=True)
             full_scopes = list(scopes)

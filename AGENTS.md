@@ -16,7 +16,7 @@ Read-only web viewer for APi-ToF simulation results stored in DuckDB.
 
 Follow the patterns already in the codebase rather than inventing new ones.
 Be succinct!
-Prefer Tailwind utilities over custom CSS. Prefer CSS or Alpine.js over custom JavaScript; choose between CSS and Alpine.js based on which is easier for the task. Keep layouts responsive.
+Prefer Tailwind utilities over custom CSS. Use Lit with TypeScript for reusable components and Alpine.js for page-level interactivity. Keep layouts responsive.
 Keep database access read-only.
 
 ## Rendering and interaction

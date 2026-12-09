@@ -1,5 +1,6 @@
 """The result viewer's Starlette application."""
 
+from collections import Counter
 import importlib.util
 import json
 from contextlib import asynccontextmanager
@@ -14,6 +15,7 @@ from urllib.parse import urlencode
 import duckdb
 from apitofsim.plotting.report import get_report
 from apitofsim.workflow.db import ExperimentDatabase
+from apitofsim.workflow.structures import cluster_annotations
 from bokeh.server.asgi import BokehASGI
 from workingtitle.bokeh.embed import bokeh_document
 from mplbed import (
@@ -35,6 +37,7 @@ from workingtitle.pydanticstarlette import (
     query_params,
 )
 
+from .cluster_labels import structure_labels
 from .modes import mode_label, simulation_mode
 from .recordings import NO_RECORDED_EVENTS
 
@@ -200,7 +203,7 @@ def get_experiment_overview(db, experiment):
     }
 
 
-def get_cluster_choices(db, experiment):
+def get_cluster_choices(db, experiment, *, labels=None):
     """The clusters occurring in the given experiment run, as (label, value)."""
     if experiment is None:
         return []
@@ -211,15 +214,31 @@ def get_cluster_choices(db, experiment):
         .order("cluster_atomic_mass, cluster_common_name")
         .fetchdf()
     )
-    return [
-        (f"{row.cluster_common_name} ({row.cluster_atomic_mass} amu)", row.cluster_id)
-        for row in df.itertuples()
-    ]
+    annotations = cluster_annotations(db.db, df.cluster_id.tolist())
+    labels = labels or {}
+    duplicates = Counter(
+        labels[i].text if i in labels else name
+        for i, name in zip(df.cluster_id, df.cluster_common_name, strict=True)
+    )
+    choices = []
+    for row in df.itertuples():
+        annotation = annotations[row.cluster_id]
+        label = row.cluster_common_name
+        if entry := labels.get(row.cluster_id):
+            label = entry.text
+            if duplicates[label] > 1:
+                label += f" ({row.cluster_common_name})"
+        if variant := annotation["variant"].get("label"):
+            label += f" · {variant}"
+        choices.append((f"{label} ({row.cluster_atomic_mass} amu)", row.cluster_id))
+    return choices
 
 
 def url_with(request, name, **params):
     """Build a URL for a named route, dropping empty query parameters."""
     url = str(request.url_for(name))
+    if uses_structures(request):
+        params.setdefault("cluster_labels", "constituents")
     query = urlencode({k: v for k, v in params.items() if v not in (None, "")})
     return f"{url}?{query}" if query else url
 
@@ -244,15 +263,42 @@ def paginated_report(
     experiment=None,
     cluster=None,
     size=DEFAULT_REPORT_PAGE_SIZE,
+    labels=None,
 ):
     """Return the total row count and one sorted page of a report."""
     offset = (page - 1) * size
     if report_type == "spectrogram":
-        df = get_report(db, report_type)
+        if labels:
+            import pandas as pd
+            from apitofsim.plotting.spectrogram import get_intensities
+
+            runs = db.experiment_overview_query(experiment).fetchdf()
+            frames = [
+                get_intensities(
+                    db,
+                    experiment_id=run.experiment_run_id,
+                    cluster_id=cluster,
+                    is_single_pathway=run.is_single_pathway,
+                    include_product_id=True,
+                )
+                for run in runs.itertuples()
+            ]
+            if not frames:
+                return 0, pd.DataFrame()
+            df = pd.concat(frames)
+            for role in ("parent", "product"):
+                df[f"{role}_name"] = [
+                    labels[i].text if i in labels else name
+                    for i, name in zip(
+                        df[f"{role}_id"], df[f"{role}_name"], strict=True
+                    )
+                ]
+        else:
+            df = get_report(db, report_type)
         if experiment is not None:
             df = df[df["experiment_run_id"] == experiment]
         if cluster is not None:
-            df = df[df["cluster_id"] == cluster]
+            df = df[df["parent_id"] == cluster]
         columns = set(df.columns)
         for field, _ in sorters:
             if field not in columns:
@@ -278,6 +324,16 @@ def paginated_report(
     for field, _ in sorters:
         if field not in columns:
             raise ValueError("Unknown sort field")
+    if labels:
+        # Sort the whole relation by the displayed text before paginating.
+        replacements = []
+        for field in relation.columns:
+            if field.endswith("_common_name"):
+                structure = field.removesuffix("_common_name") + "_structure_name"
+                if structure in columns:
+                    replacements.append(f"coalesce({structure}, {field}) as {field}")
+        if replacements:
+            relation = relation.select("* replace (" + ", ".join(replacements) + ")")
     if sorters:
         order = ", ".join(
             f"{quote_identifier(field)} {direction.upper()}"
@@ -293,6 +349,12 @@ def selected_cluster(request, clusters):
     return cluster if cluster in {value for _, value in clusters} else None
 
 
+def uses_structures(request):
+    return request.query_params.get("cluster_labels") == "constituents" and bool(
+        request.app.state.structure_labels
+    )
+
+
 def head_context(request):
     return {
         "mpl_head": safe_html.head_content(core=True),
@@ -304,7 +366,8 @@ def nav_context(request):
     db = request.app.state.db
     experiment = lenient_int(request.query_params.get("experiment"))
     report = selected_report(request.query_params.get("report", ""), experiment)
-    clusters = get_cluster_choices(db, experiment)
+    labels = request.app.state.structure_labels if uses_structures(request) else {}
+    clusters = get_cluster_choices(db, experiment, labels=labels)
     cluster = selected_cluster(request, clusters)
     # Parameters the experiment picker carries over, minus anything we dropped.
     query_params = dict(request.query_params)
@@ -315,6 +378,14 @@ def nav_context(request):
     if report:
         query_params["report"] = report
     return {
+        "labels_available": bool(request.app.state.structure_labels),
+        "using_structures": bool(labels),
+        "selected_label": labels.get(cluster),
+        "switch_url": (
+            request.url.remove_query_params("cluster_labels")
+            if labels
+            else request.url.include_query_params(cluster_labels="constituents")
+        ),
         "experiments": get_experiment_choices(db),
         "experiment": experiment,
         "clusters": clusters,
@@ -400,7 +471,11 @@ async def report(request, params):
         "report.html",
         {
             "report_data_url": url_with(
-                request, "report_data", report=report_type, experiment=experiment
+                request,
+                "report_data",
+                report=report_type,
+                experiment=experiment,
+                cluster=lenient_int(request.query_params.get("cluster")),
             ),
             "report_download_url": url_with(
                 request,
@@ -418,6 +493,7 @@ async def report(request, params):
 @query_params(ReportDataParams)
 async def report_data(request, params):
     db = request.app.state.db
+    labels = request.app.state.structure_labels if uses_structures(request) else {}
     row_count, df = paginated_report(
         db,
         params.report,
@@ -426,11 +502,31 @@ async def report_data(request, params):
         experiment=params.experiment,
         cluster=params.cluster,
         size=params.size,
+        labels=labels,
     )
 
     last_page = max(1, ceil(row_count / params.size))
     data = df.to_json(orient="records")
     content = f'{{"last_page":{last_page},"last_row":{row_count},"data":{data}}}'
+    if labels:
+        fields = {}
+        used = set()
+        for field in df.columns:
+            if field.endswith("_common_name") or field in (
+                "parent_name",
+                "product_name",
+            ):
+                id_field = field.removesuffix("_name").removesuffix("_common") + "_id"
+                if id_field in df:
+                    fields[field] = id_field
+                    used.update(df[id_field].dropna())
+        metadata = json.dumps(
+            {
+                "fields": fields,
+                "html": {int(i): labels[i].html for i in used if i in labels},
+            }
+        )
+        content = content[:-1] + ',"cluster_labels":' + metadata + "}"
     return Response(content, media_type="application/json")
 
 
@@ -453,12 +549,11 @@ async def report_download(request, params):
 
 @query_params(ExperimentParams)
 async def survivals(request, params):
-    from apitofsim.plotting.survivals import get_joint_survivals, make_survival_plot
+    from apitofsim.plotting.survivals import plot_survival
     from mplbed import safe_html
 
     db = request.app.state.db
-    joint_survivals = get_joint_survivals(db, params.experiment)
-    fig = make_survival_plot(joint_survivals.keys(), joint_survivals.values())
+    fig = plot_survival(db, params.experiment, structure_names=uses_structures(request))
     return templates.TemplateResponse(
         request,
         "survivals.html",
@@ -483,7 +578,7 @@ async def cluster(request):
     )
 
 
-def spectrogram_mpl(db, experiment, cluster, *, labels=True):
+def spectrogram_mpl(db, experiment, cluster, *, labels=True, structure_names=False):
     from apitofsim.plotting.spectrogram import get_intensities
 
     from .plotting.spectrogram import matplotlib_spectrogram
@@ -492,6 +587,7 @@ def spectrogram_mpl(db, experiment, cluster, *, labels=True):
         db,
         experiment_id=experiment,
         cluster_id=cluster,
+        structure_names=structure_names,
         is_single_pathway=get_is_single_pathway(db, experiment, cluster),  # type: ignore[arg-type]
     )
     return safe_html.figure_html(
@@ -509,10 +605,15 @@ async def spectrogram_page(request, params):
             "experiment": params.experiment,
             "cluster": params.cluster,
             "labels": str(params.labels).lower(),
+            "cluster_labels": request.query_params.get("cluster_labels", "input"),
         },
     )
     spectrogram = spectrogram_mpl(
-        db, params.experiment, params.cluster, labels=params.labels
+        db,
+        params.experiment,
+        params.cluster,
+        labels=params.labels,
+        structure_names=uses_structures(request),
     )
 
     return templates.TemplateResponse(
@@ -597,6 +698,7 @@ async def explorer(request, params):
         "/explorer",
         resources=None,
         arguments={
+            "cluster_labels": request.query_params.get("cluster_labels", "input"),
             "experiment": params.experiment,
             "cluster": params.cluster,
         },
@@ -624,7 +726,7 @@ def get_is_single_pathway(db, experiment, cluster):
     return row[0] if row else None
 
 
-def spectrogram_bokeh(db, doc):
+def spectrogram_bokeh(db, doc, *, structure_names=None):
     import holoviews
     from apitofsim.plotting.spectrogram import basic_spectrogram, get_intensities
     from apitofsim.transmission import transform_intensity
@@ -639,10 +741,14 @@ def spectrogram_bokeh(db, doc):
 
     experiment = arg("experiment")
     cluster = arg("cluster")
+    if structure_names is None:
+        structure_names = args.get("cluster_labels") == [b"constituents"]
     df = get_intensities(
         db,
         experiment_id=experiment,
         cluster_id=cluster,
+        structure_names=structure_names,
+        include_product_id=structure_names,
         is_single_pathway=get_is_single_pathway(db, experiment, cluster),  # type: ignore[arg-type]
     )
     transmission_model = args.get("transmission_model")
@@ -663,14 +769,19 @@ def spectrogram_bokeh(db, doc):
     if labels:
         from .plotting.spectrogram import bokeh_labels
 
-        bokeh_labels(figure, df)
+        parts = (
+            structure_labels(db.db, df.product_id.unique().tolist())
+            if structure_names
+            else {}
+        )
+        bokeh_labels(figure, df, parts)
     root = layout(  # type: ignore[call-arg]
         [[figure]], sizing_mode="fixed"
     )
     doc.add_root(root)
 
 
-def explorer_bokeh(db, doc, *, layout="viewport"):
+def explorer_bokeh(db, doc, *, layout="viewport", structure_names=None):
     """Build the Explorer with viewport, contained, or intrinsic page sizing.
 
     Contained layout fills a definitely sized parent; page layout grows with its
@@ -686,7 +797,18 @@ def explorer_bokeh(db, doc, *, layout="viewport"):
 
     experiment = arg("experiment")
     cluster = arg("cluster")
-    build_document(db, doc, experiment, cluster, layout=layout)
+    build_document(
+        db,
+        doc,
+        experiment,
+        cluster,
+        layout=layout,
+        structure_names=(
+            args.get("cluster_labels") == [b"constituents"]
+            if structure_names is None
+            else structure_names
+        ),
+    )
 
 
 def create_app(
@@ -791,6 +913,7 @@ def create_app(
             Mount("/bokeh", bokeh, name="bokeh"),
         ],
     )
+    app.state.structure_labels = structure_labels(db.db)
     app.state.db = db
     mplbed_starlette.setup(app)
     return app

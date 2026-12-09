@@ -33,6 +33,7 @@ from .data import (
 from .data import load_overview as load_data
 from .details import history_page, render_choices, render_details
 from .escapes import EscapeGroups
+from .labels import ExplorerLabels
 from .layout import (
     coordinate_regions,
     escape_slot,
@@ -58,7 +59,16 @@ from .tree import ExecutionTree, install_tree_controls
 MAX_COLLISIONS = 100_000
 
 
-def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport"):
+def build_document(
+    db,
+    doc,
+    experiment: int,
+    cluster: int,
+    *,
+    layout="viewport",
+    structures=None,
+    structure_names=None,
+):
     """Build one Bokeh session; every control uses the same cohort and X mapping."""
     if layout not in ("viewport", "page", "contained"):
         raise ValueError(f"Unknown Explorer layout: {layout!r}")
@@ -93,6 +103,16 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
             .replace_strict(tree.leaf_labels(), default="Incomplete")
             .alias("fate_label")
         )
+    if structures is None and structure_names is not None:
+        from ...cluster_labels import structure_labels
+
+        ids = db.db.execute(
+            "select distinct unnest([cluster_id, product1_id, product2_id]) from pathway where id = any(?)",
+            [pathways["pathway_id"].to_list()],
+        ).fetchall()
+        structures = structure_labels(db.db, {cluster, *(row[0] for row in ids)})
+    display = ExplorerLabels(db, structures, pathways, tree, bool(structure_names))
+    species_html = {i: label.html for i, label in (structures or {}).items()}
     # Number the full population before applying pathway and range filters.
     realizations = (
         realizations.with_columns(
@@ -273,7 +293,9 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
 
     ui.distinguish_escapees.visible = bool(tree and escapes.ambiguous)
     scope, tree_labels, full_tree, show_full_tree, recolor_tree = (
-        install_tree_controls(doc, ui, tree, fate_names, fate_counts, fate_colors)
+        install_tree_controls(
+            doc, ui, tree, fate_names, fate_counts, fate_colors, display=display
+        )
         if tree
         else (None, {}, None, None, None)
     )
@@ -292,7 +314,7 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
         }
 
     if not tree:
-        label_facets(doc, ui.fate, facet_names)
+        facet_labels = label_facets(doc, ui.fate, facet_names)
     else:
         facet_names = tree.short_labels()
 
@@ -512,7 +534,13 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
         key = (state["selected"], window[0], radial, energy)
         if details_key != key or doc.session_context is None:
             ui.details.text = render_details(
-                selected, selected_events, event, radial, energy, window=window
+                selected,
+                selected_events,
+                event,
+                radial,
+                energy,
+                window=window,
+                display=display,
             )
             details_key = key
         ui.detail_selection.data = (
@@ -544,7 +572,10 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
                     )
                 )
             ui.details.text = render_choices(
-                candidates, enabled(ui.summarise_motion), enabled(ui.summarise_energy)
+                candidates,
+                enabled(ui.summarise_motion),
+                enabled(ui.summarise_energy),
+                display=display,
             )
             details_key = None
             ui.detail_selection.data = dict(event=[], pair=[])
@@ -986,6 +1017,7 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
 
         mode, y_layout = ui.mode.value, ui.layout.value
         grouped_key = (
+            display.enabled,
             cohort_key,
             grouped,
             state["grouped_escapes"],
@@ -1172,7 +1204,7 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
                 panels.append(
                     panel_notice(
                         (row_key, "empty"),
-                        f'<b title="{escape(tree_labels[row_name], quote=True)}">{escape(facet_names[row_name])}</b>: No recorded histories match this leaf in the selected range.',
+                        f'<b title="{escape(display.text(tree_labels[row_name]), quote=True)}">{display.html(facet_names[row_name])}</b>: No recorded histories match this leaf in the selected range.',
                         sizing_mode="stretch_width",
                         styles={"overflow-wrap": "anywhere"},
                     )
@@ -1188,7 +1220,7 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
                     panels.append(
                         panel_notice(
                             (row_key, "empty"),
-                            f"<b>{escape(row_name)}</b>: No realizations match the selected range.",
+                            f"<b>{display.html(row_name)}</b>: No realizations match the selected range.",
                         )
                     )
             member_events = events_for(positioned, members)
@@ -1224,8 +1256,21 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
                 else:
                     _, view = cached
                 if cached is None or cached[0] != signature:
+                    event_frame = layout_events(summary_events, y_layout)
+                    if "current_cluster_id" in event_frame.columns:
+                        event_frame = event_frame.with_columns(
+                            pl.col("current_cluster_id")
+                            .replace_strict(
+                                species_html if display.enabled else {},
+                                default=pl.col("current_cluster_name").map_elements(
+                                    escape, return_dtype=pl.String
+                                ),
+                                return_dtype=pl.String,
+                            )
+                            .alias("species_html")
+                        )
                     view.update_events(
-                        layout_events(summary_events, y_layout),
+                        event_frame,
                         mapped_regions,
                         event_colors,
                         bounds,
@@ -1257,7 +1302,11 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
                         if previous is not None
                         else _fraction_plot(shared_x, population=True)
                     )
-                    top = update(areas, species_colors, labels=species_labels)
+                    top = update(
+                        areas,
+                        species_colors,
+                        labels={i: display.text(n) for i, n in species_labels.items()},
+                    )
                     return chart, update, set(areas), top
 
                 chart, _, species, top = summary(
@@ -1326,7 +1375,13 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
                             row_colors,
                             denominator=denominator,
                         )
-                        update(areas, row_colors, labels=escapes.labels)
+                        update(
+                            areas,
+                            row_colors,
+                            labels={
+                                k: display.text(n) for k, n in escapes.labels.items()
+                            },
+                        )
                         return chart, update
 
                     chart, _ = summary(
@@ -1377,7 +1432,12 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
                                 shared_x, tree=bool(tree), pathway_mode=pathway_mode
                             )
                         )
-                        update(bars, escape_fractions, escapes.colors, escapes.labels)
+                        update(
+                            bars,
+                            escape_fractions,
+                            escapes.colors,
+                            {k: display.text(n) for k, n in escapes.labels.items()},
+                        )
                         return chart, update
 
                     chart, _ = summary((row_key, mode, "bars"), event_key, build_bar)
@@ -1388,7 +1448,7 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
                 panels.append(
                     panel_notice(
                         (row_key, "facet"),
-                        f'<b title="{escape(tree_labels.get(row_name, row_name), quote=True)}">{escape(label)} (N={members.height})</b>',
+                        f'<b title="{escape(display.text(tree_labels.get(row_name, row_name)), quote=True)}">{display.html(label)} (N={members.height})</b>',
                         sizing_mode="stretch_width",
                         styles={"overflow-wrap": "anywhere"},
                     )
@@ -1397,12 +1457,12 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
                 title = ""
                 attributes = {}
                 if tree and chart.name == "cdf":
-                    title = f"Cumulative from {tree.label(scope.value)} (N={members.height} selected)"
+                    title = f"Cumulative from {display.text(tree.label(scope.value))} (N={members.height} selected)"
                 elif not tree and faceted and index == 0:
                     title = (
-                        f"{label} ({members.height} shown / {denominator} in range)"
+                        f"{display.text(label)} ({members.height} shown / {denominator} in range)"
                         if pathway_mode
-                        else f"{label} (N={members.height})"
+                        else f"{display.text(label)} (N={members.height})"
                     )
                     attributes = {"title": row_name}
                 if chart.title is not None:
@@ -1456,7 +1516,7 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
                 update_reset_range(chart.y_range, 0, top)
             entries = [
                 f'<span><span style="color:{species_colors[species]}" aria-hidden="true">■</span> '
-                f"{escape(species_labels[species])}</span>"
+                f"{display.html(species_labels[species])}</span>"
                 for species in sorted(
                     shown_species, key=lambda s: (s != cluster, species_labels[s], s)
                 )
@@ -1493,7 +1553,7 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
         ):
             panel.js_on_change("inner_width", align_notes)
 
-    def render():
+    def render(*, preserve_candidates=False):
         nonlocal chosen, chosen_events, active_groups, details_key, cohort_key
         if state["updating"]:
             return
@@ -1503,7 +1563,8 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
             # rather than walking it after each intermediate layout change.
             with doc.models.freeze():
                 selection_updates.clear()
-                state["candidates"] = {}
+                if not preserve_candidates:
+                    state["candidates"] = {}
                 key = (
                     tuple(ui.fate.active),
                     realization_bounds(),
@@ -1732,6 +1793,54 @@ def build_document(db, doc, experiment: int, cluster: int, *, layout="viewport")
     for widget in (ui.share_rates, ui.all_pathways):
         widget.on_change("active", lambda attr, old, new: update_rates())
     ui.show_cdf.on_change("active", cdf_changed)
+    if structures:
+        from bokeh.models import Toggle
+
+        mode_switch = Toggle(
+            name="cluster_label_mode", active=bool(structure_names), visible=False
+        )
+        ui.frame.children = [*ui.frame.children, mode_switch]
+
+        def update_names():
+            if tree:
+                show_full_tree(enabled(full_tree), refresh=True)
+            else:
+                facet_labels.args = dict(
+                    widget=ui.fate,
+                    labels={
+                        n: display.html(facet_names.get(n, n)) for n in selector_names
+                    },
+                    titles={n: display.text(n) for n in selector_names},
+                    rich=True,
+                )
+            for name in fragmentation_names:
+                ui.event_options[name].labels = [
+                    display.text(facet_names.get(name, name) if tree else name)
+                ]
+            for key, name in escapes.labels.items():
+                ui.event_options[key].labels = [
+                    display.text(escapes.short_labels[key] if tree else name)
+                ]
+
+        def change_labels(attr, old, new):
+            nonlocal details_key
+            display.enabled = new
+            details_key = None
+            update_names()
+            render(preserve_candidates=True)
+
+        doc.js_on_event(
+            DocumentReady,
+            CustomJS(
+                args=dict(mode=mode_switch),
+                code="""
+            const toggle = document.querySelector("#viewer-nav [role=switch]");
+            if (toggle) mode.active = toggle.getAttribute("aria-checked") === "true";
+        """,
+            ),
+        )
+        mode_switch.on_change("active", change_labels)
+        update_names()
     if doc.session_context is not None:
         ui.center_plots.children = [
             Div(

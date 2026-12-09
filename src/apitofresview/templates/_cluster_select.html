@@ -17,4 +17,5 @@
             </option>
         {% endfor %}
     </select>
+    {% if selected_label %}{{ selected_label.html|safe }}{% endif %}
 </form>

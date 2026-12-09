@@ -112,6 +112,12 @@ def test_multi_pathway_metadata_keeps_display_sorting_local():
             ("Light Z (40.0 amu)", 2),
             ("Heavy (100.0 amu)", 1),
         ]
+        db.db.execute("""insert into cluster_annotation values
+            (1, '[{"common_name":"water","formula":"H2O","count":2}]', '{"label":"QH"}')""")
+        assert get_cluster_choices(db, 1)[-1] == (
+            "Heavy · QH (100.0 amu)",
+            1,
+        )
         assert get_is_single_pathway(db, 1, 1) is False
         assert get_experiment_overview(db, 1)["pathway_mode"] == "Single cluster"
     finally:

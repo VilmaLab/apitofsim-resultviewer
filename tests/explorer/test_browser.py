@@ -1390,9 +1390,8 @@ def test_page_layout_flows_and_restores_after_fullscreen(monkeypatch, page, widt
 
 def set_details_layout(target, placement):
     target.get_by_role("button", name=placement, exact=True).click()
-    # A click updates its own toggle immediately; the server then updates the
-    # other toggles and rebuilds the workspace. Poll the current view rather
-    # than awaiting its replaceable `ready` promise during that transition.
+    # The toggle changes before the server applies the layout. Both right-hand
+    # placements use a row, but only the half-width details panel grows to fill it.
     target.wait_for_function(
         """placement => {
         const doc = Bokeh.documents[0];
@@ -1402,9 +1401,12 @@ def set_details_layout(target, placement):
         const left = body.children[0].children[1];
         const view = Bokeh.index.find_one(doc.roots()[0]);
         const workspaceView = Bokeh.index.find_one(workspace);
+        const details = Bokeh.index.find_one(workspace.children[1]);
         return doc.is_idle && view?.has_finished() && workspaceView?.el.isConnected &&
             selector.labels[selector.active] === placement &&
-            (getComputedStyle(Bokeh.index.find_one(workspace).el).flexDirection === 'column') === (placement === 'Bottom') &&
+            (getComputedStyle(workspaceView.el).flexDirection === 'column') === (placement === 'Bottom') &&
+            details?.el.isConnected && getComputedStyle(details.el).position === 'relative' &&
+            (getComputedStyle(details.el).flexGrow === '1') === (placement === 'Right (half width)') &&
             Bokeh.index.find_one(left)?.el.checkVisibility() === left.visible;
     }""",
         arg=placement,

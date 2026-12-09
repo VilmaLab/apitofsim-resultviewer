@@ -109,16 +109,19 @@ def test_constituent_label_navigation(page, browser_database, tmp_path):
         expect(page.locator("#report-table molecule-pill")).to_have_count(0)
         expect(page.locator("#cluster-select option:checked")).to_contain_text("Parent")
         page.get_by_role("link", name="Explorer", exact=True).click()
-        plot = "Bokeh.documents[0]?.get_model_by_name('events')"
-        page.wait_for_function(f"window.Bokeh && {plot}?.x_range.end > 0")
-        page.evaluate(
-            f"window.originalPlot = {plot}; originalPlot.x_range.start += 0.25"
+        legend = (
+            page.locator("#explorer-frame")
+            .get_by_text("Charged species", exact=True)
+            .locator("..")
         )
-        start = page.evaluate("originalPlot.x_range.start")
-        switch.click()
-        expect(switch).to_have_attribute("aria-checked", "true")
-        page.wait_for_function(
-            "Bokeh.documents[0].get_model_by_name('cluster_label_mode').active"
-        )
-        assert page.evaluate(f"{plot} === originalPlot")
-        assert page.evaluate("originalPlot.x_range.start") == start
+        for structures in (False, True, False):
+            if switch.get_attribute("aria-checked") != str(structures).lower():
+                switch.click()
+            expect(page.get_by_label("Cluster:", exact=True)).to_have_value("1")
+            page.get_by_label("Species populations", exact=True).check()
+            if structures:
+                expect(legend.locator("molecule-pill")).to_be_visible()
+                expect(legend).to_contain_text("H₂O")
+            else:
+                expect(legend).to_contain_text("Parent")
+                expect(legend.locator("molecule-pill")).to_have_count(0)

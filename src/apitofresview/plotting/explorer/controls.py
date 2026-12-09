@@ -615,10 +615,16 @@ def apply_layout(ui, layout, *, full=False, bottom=False):
     )
 
 
-def label_facets(doc, widget, labels):
+def label_facets(doc, widget, labels, display):
     """Keep pathway identities while presenting charged daughters with hover context."""
     callback = CustomJS(
-        args=dict(widget=widget, labels=labels, titles={}, rich=False),
+        args=dict(
+            widget=widget,
+            labels={
+                name: display.html(labels.get(name, name)) for name in widget.labels
+            },
+            titles={name: display.text(name) for name in widget.labels},
+        ),
         code="""
         const view = Bokeh.index.find_one(widget);
         const root = view?.shadow_el ?? view?.el?.shadowRoot ?? view?.el;
@@ -626,13 +632,11 @@ def label_facets(doc, widget, labels):
         root.querySelectorAll('label').forEach((label, i) => {
             const name = widget.labels[i];
             const span = label.querySelector('span');
-            if (span && rich) span.innerHTML = labels[name];
-            else if (span) span.textContent = labels[name] ?? name;
+            if (span && Object.hasOwn(labels, name)) span.innerHTML = labels[name];
+            else if (span) span.textContent = name;
             label.title = titles[name] ?? name;
         });
     """,
     )
     doc.js_on_event(DocumentReady, callback)
     widget.js_on_change("labels", callback)
-    callback.js_on_change("args", callback)
-    return callback

@@ -103,7 +103,7 @@ def build_document(
             .replace_strict(tree.leaf_labels(), default="Incomplete")
             .alias("fate_label")
         )
-    if structures is None and structure_names is not None:
+    if structures is None and structure_names:
         from ...cluster_labels import structure_labels
 
         ids = db.db.execute(
@@ -303,10 +303,10 @@ def build_document(
     event_groups = {}
     if tree:
         for key in fragmentation_names:
-            ui.event_options[key].labels = [facet_names.get(key, key)]
+            ui.event_options[key].labels = [display.text(facet_names.get(key, key))]
             ui.event_options[key].html_attributes = {"title": key}
         for key in escapes.labels:
-            ui.event_options[key].labels = [escapes.short_labels[key]]
+            ui.event_options[key].labels = [display.text(escapes.short_labels[key])]
             ui.event_options[key].html_attributes = {"title": escapes.labels[key]}
         event_groups = {
             "fragmentation": group("Fragmentation", column()),
@@ -314,7 +314,12 @@ def build_document(
         }
 
     if not tree:
-        facet_labels = label_facets(doc, ui.fate, facet_names)
+        if display.enabled:
+            for name in fragmentation_names:
+                ui.event_options[name].labels = [display.text(name)]
+            for key, name in escapes.labels.items():
+                ui.event_options[key].labels = [display.text(name)]
+        label_facets(doc, ui.fate, facet_names, display)
     else:
         facet_names = tree.short_labels()
 
@@ -1799,54 +1804,6 @@ def build_document(
     for widget in (ui.share_rates, ui.all_pathways):
         widget.on_change("active", lambda attr, old, new: update_rates())
     ui.show_cdf.on_change("active", cdf_changed)
-    if structures:
-        from bokeh.models import Toggle
-
-        mode_switch = Toggle(
-            name="cluster_label_mode", active=bool(structure_names), visible=False
-        )
-        ui.frame.children = [*ui.frame.children, mode_switch]
-
-        def update_names():
-            if tree:
-                show_full_tree(enabled(full_tree), refresh=True)
-            else:
-                facet_labels.args = dict(
-                    widget=ui.fate,
-                    labels={
-                        n: display.html(facet_names.get(n, n)) for n in selector_names
-                    },
-                    titles={n: display.text(n) for n in selector_names},
-                    rich=True,
-                )
-            for name in fragmentation_names:
-                ui.event_options[name].labels = [
-                    display.text(facet_names.get(name, name) if tree else name)
-                ]
-            for key, name in escapes.labels.items():
-                ui.event_options[key].labels = [
-                    display.text(escapes.short_labels[key] if tree else name)
-                ]
-
-        def change_labels(attr, old, new):
-            nonlocal details_key
-            display.enabled = new
-            details_key = None
-            update_names()
-            render(preserve_candidates=True)
-
-        doc.js_on_event(
-            DocumentReady,
-            CustomJS(
-                args=dict(mode=mode_switch),
-                code="""
-            const toggle = document.querySelector("#viewer-nav [role=switch]");
-            if (toggle) mode.active = toggle.getAttribute("aria-checked") === "true";
-        """,
-            ),
-        )
-        mode_switch.on_change("active", change_labels)
-        update_names()
     if doc.session_context is not None:
         ui.center_plots.children = [
             Div(

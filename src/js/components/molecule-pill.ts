@@ -62,6 +62,16 @@ class MoleculePill extends LitElement {
       --pressed: #fecdd3;
       color: #4c0519;
     }
+    .positive.strong {
+      --base: #d9fbeb;
+      --hover: #a3f5cb;
+      --pressed: #4fe7a1;
+    }
+    .negative.strong {
+      --base: #ffe3e5;
+      --hover: #ffc9cd;
+      --pressed: #fd9ba7;
+    }
     button.pill {
       cursor: help;
     }
@@ -159,13 +169,15 @@ class MoleculePill extends LitElement {
     const color =
       this.charge > 0 ? "positive" : this.charge < 0 ? "negative" : "neutral";
     const filter = this.mode === "filter";
+    const displayedCount = filter ? 1 : Math.max(1, this.count);
+    const strong = Math.abs(this.charge) * displayedCount >= 2 ? "strong" : "";
     const interactive = filter || (this.mode === "label" && this.commonName);
     return html`
       ${
               interactive
                 ? html` <button
                     type="button"
-                    class="pill ${color}"
+                    class="pill ${color} ${strong}"
                     aria-pressed=${filter ? String(this.pressed) : nothing}
                     aria-describedby=${this.commonName ? "name" : nothing}
                     @pointerenter=${(e: PointerEvent) => {
@@ -181,7 +193,7 @@ class MoleculePill extends LitElement {
                     <slot></slot>
                   </button>`
                 : html` <span
-                    class="pill ${color}"
+                    class="pill ${color} ${strong}"
                     title=${this.commonName || nothing}
                     ><slot></slot
                   ></span>`

@@ -602,6 +602,16 @@
       --pressed: #fecdd3;
       color: #4c0519;
     }
+    .positive.strong {
+      --base: #d9fbeb;
+      --hover: #a3f5cb;
+      --pressed: #4fe7a1;
+    }
+    .negative.strong {
+      --base: #ffe3e5;
+      --hover: #ffc9cd;
+      --pressed: #fd9ba7;
+    }
     button.pill {
       cursor: help;
     }
@@ -689,11 +699,13 @@
     render() {
       const color = this.charge > 0 ? "positive" : this.charge < 0 ? "negative" : "neutral";
       const filter = this.mode === "filter";
+      const displayedCount = filter ? 1 : Math.max(1, this.count);
+      const strong = Math.abs(this.charge) * displayedCount >= 2 ? "strong" : "";
       const interactive = filter || this.mode === "label" && this.commonName;
       return b2`
       ${interactive ? b2` <button
                     type="button"
-                    class="pill ${color}"
+                    class="pill ${color} ${strong}"
                     aria-pressed=${filter ? String(this.pressed) : A}
                     aria-describedby=${this.commonName ? "name" : A}
                     @pointerenter=${(e4) => {
@@ -708,7 +720,7 @@
                   >
                     <slot></slot>
                   </button>` : b2` <span
-                    class="pill ${color}"
+                    class="pill ${color} ${strong}"
                     title=${this.commonName || A}
                     ><slot></slot
                   ></span>`}

@@ -213,9 +213,10 @@ preserves the order of Bokeh model definitions.
   the hover ID. Repeated taps cycle through coincident peaks.
 - Assign `peaks` an array of `{clusterId, mass, intensity, text?}` objects to
   replace the data in place. Supply display intensities in the existing axis
-  range and plain text for replacement labels. Zoom and selection persist.
-- Listen for `spectrogram-ready` after embedding. Call `resetView()` to restore
-  the original ranges.
+  range and plain text for replacement labels. Selection persists.
+- Listen for `spectrogram-ready` after embedding. Labelled plots adjust the
+  mass range and reserve extra space above the 0–1 intensity axis as needed.
+  The toolbar provides fullscreen and save.
 
 ## Developing
 

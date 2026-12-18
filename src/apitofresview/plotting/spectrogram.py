@@ -55,8 +55,8 @@ def bokeh_labels(figure, df, structures=None, *, peak_source=None):
             ]
             if structures
             else [""] * len(peaks),
-            x=peaks["atomic_mass"].tolist(),
-            y=peaks["intensity"].tolist(),
+            x=[float("nan")] * len(peaks),
+            y=[float("nan")] * len(peaks),
         ),
         name="spectrogram_labels",
     )
@@ -70,7 +70,7 @@ def bokeh_labels(figure, df, structures=None, *, peak_source=None):
         line_dash="dashed",
         level="annotation",
     )
-    # Annotation level permits labels in the extra border reserved by the layout.
+    # Annotations can extend into the reserved space above intensity 1.
     figure.text(
         x="x",
         y="y",
@@ -85,7 +85,12 @@ def bokeh_labels(figure, df, structures=None, *, peak_source=None):
         level="annotation",
     )
     callback = CustomJS(
-        args=dict(plot=figure, source=source, leaders=leaders),
+        args=dict(
+            plot=figure,
+            source=source,
+            leaders=leaders,
+            initialRight=figure.x_range.end,
+        ),
         code=(files("apitofresview.plotting") / "spectrogram_labels.js").read_text(),
     )
     if peak_source is not None:
@@ -93,16 +98,13 @@ def bokeh_labels(figure, df, structures=None, *, peak_source=None):
     figure.js_on_event(DocumentReady, callback)
     for name in ("inner_width", "inner_height"):
         figure.js_on_change(name, callback)
-    for axis in (figure.x_range, figure.y_range):
-        for name in ("start", "end"):
-            axis.js_on_change(name, callback)
 
 
 def build_spectrogram(df, *, labels=True, structures=None, scale=None, max_mass=None):
     """Build a standalone figure from product_id, atomic_mass and intensity columns.
 
     Pass scale="sum" for relative intensities, or leave values unchanged for
-    hypothetical peaks. A fixed max_mass keeps the axis stable across edits.
+    hypothetical peaks. Use max_mass for a shared range in unlabelled previews.
     """
     from bokeh.models import ColumnDataSource, Range1d
     from bokeh.plotting import figure
@@ -113,16 +115,17 @@ def build_spectrogram(df, *, labels=True, structures=None, scale=None, max_mass=
     if scale == "sum" and (total := df.intensity.sum()) > 0:
         df = df.assign(intensity=df.intensity / total)
     right = max_mass or max(1, df.atomic_mass.max() * 1.1)
-    top = max(1, df.intensity.max()) * (1.15 if labels else 1)
+    top = max(1, df.intensity.max())
     plot = figure(
         width=600,
         height=300,
         sizing_mode="fixed" if labels else "stretch_width",
-        x_range=Range1d(0, right, bounds=(0, 2 * right)),
-        y_range=Range1d(0, top, bounds=(0, top)),
+        x_range=Range1d(0, right),
+        y_range=Range1d(0, top),
+        outline_line_color=None,
         x_axis_label="m/z",
         y_axis_label="Intensity",
-        tools="pan,wheel_zoom,box_zoom,reset,save",
+        tools="save",
     )
     prepare_toolbar(plot)
     peaks = ColumnDataSource(

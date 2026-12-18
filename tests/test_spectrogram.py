@@ -38,9 +38,14 @@ def test_peak_labels(backend, labels):
     )
     if backend == "matplotlib":
         figure = matplotlib_spectrogram(df, labels=labels, scale="sum")
+        assert {
+            side for side, spine in figure.axes[0].spines.items() if spine.get_visible()
+        } == {"left", "bottom"}
         names = [text.get_text() for text in figure.axes[0].texts]
     else:
         plot = build_spectrogram(df, labels=labels, scale="sum")
+        assert plot.outline_line_color is None
+        assert not plot.above and not plot.right
         assert {type(tool).__name__ for tool in plot.tools} == {
             "FullscreenTool",
             "SaveTool",
@@ -306,6 +311,16 @@ def test_hypothetical_spectrum_without_server(page):
     """)
     assert page.evaluate("Bokeh.index.roots[0].model.x_range.end") == 120
     assert plot.evaluate("el => el.scrollWidth <= el.clientWidth")
+    # Both ranges end on ticks. Only the interior grid lines should be drawn.
+    assert page.evaluate("""() => {
+        const plot = Bokeh.index.roots[0].model;
+        const grids = plot.center.filter(model => model.type === 'Grid');
+        return grids.length === 2 && grids.every(grid => {
+            const lines = Bokeh.index.find_one(grid).grid_coords("major")[grid.dimension];
+            const range = grid.dimension === 0 ? plot.x_range : plot.y_range;
+            return lines.length > 0 && lines.every(([v]) => v > range.start && v < range.end);
+        });
+    }""")
     plot.evaluate("el => el.peaks = [{clusterId: 5, mass: 20, intensity: 1}]")
     page.wait_for_function("""() =>
         Bokeh.documents[0].get_model_by_name('spectrogram_active').data.mass.length === 0

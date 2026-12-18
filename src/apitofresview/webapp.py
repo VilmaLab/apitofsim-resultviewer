@@ -509,42 +509,40 @@ async def cluster(request):
     )
 
 
-def spectrogram_mpl(db, experiment, cluster, *, labels=True, structure_names=False):
+def spectrum_data(db, experiment, cluster, structure_names):
     from apitofsim.plotting.spectrogram import get_intensities
 
-    from .plotting.spectrogram import matplotlib_spectrogram
-
-    df = get_intensities(
+    return get_intensities(
         db,
         experiment_id=experiment,
         cluster_id=cluster,
         structure_names=structure_names,
-        is_single_pathway=get_is_single_pathway(db, experiment, cluster),  # type: ignore[arg-type]
+        include_product_id=True,
+        is_single_pathway=get_is_single_pathway(db, experiment, cluster),
     )
-    return safe_html.figure_html(
-        matplotlib_spectrogram(df, labels=labels), on_close="remove"
+
+
+def spectrum_figure(db, df, labels, structure_names):
+    from .plotting.spectrogram import build_spectrogram
+
+    parts = (
+        structure_labels(db.db, df.product_id.unique().tolist())
+        if labels and structure_names
+        else None
     )
+    return build_spectrogram(df, labels=labels, structures=parts, scale="sum")
 
 
 @query_params(SpectrogramParams)
 async def spectrogram_page(request, params):
+    from .plotting.spectrogram import matplotlib_spectrogram, spectrogram_json
+
     db = request.app.state.db
-    script = bokeh_document(
-        request,
-        "/spectrogram",
-        arguments={
-            "experiment": params.experiment,
-            "cluster": params.cluster,
-            "labels": str(params.labels).lower(),
-            "cluster_labels": request.query_params.get("cluster_labels", "input"),
-        },
-    )
-    spectrogram = spectrogram_mpl(
-        db,
-        params.experiment,
-        params.cluster,
-        labels=params.labels,
-        structure_names=uses_structures(request),
+    names = uses_structures(request)
+    df = spectrum_data(db, params.experiment, params.cluster, names)
+    figure = spectrum_figure(db, df, params.labels, names)
+    spectrogram = safe_html.figure_html(
+        matplotlib_spectrogram(df, labels=params.labels), on_close="remove"
     )
 
     return templates.TemplateResponse(
@@ -554,7 +552,7 @@ async def spectrogram_page(request, params):
             "section": "experiment",
             "view": "spectrogram",
             "route": "spectrogram",
-            "spectrogram_bokeh": script,
+            "spectrogram_bokeh": spectrogram_json(figure),
             "spectrogram_mpl": spectrogram,
             "labels": params.labels,
         },
@@ -658,11 +656,8 @@ def get_is_single_pathway(db, experiment, cluster):
 
 
 def spectrogram_bokeh(db, doc, *, structure_names=None):
-    import holoviews
-    from apitofsim.plotting.spectrogram import basic_spectrogram, get_intensities
+    """Compatibility adapter for applications embedding a Bokeh server document."""
     from apitofsim.transmission import transform_intensity
-    from bokeh.layouts import layout
-    from workingtitle.bokeh.workspace import prepare_toolbar
 
     args = doc.session_context.request.arguments
 
@@ -674,42 +669,13 @@ def spectrogram_bokeh(db, doc, *, structure_names=None):
     cluster = arg("cluster")
     if structure_names is None:
         structure_names = args.get("cluster_labels") == [b"constituents"]
-    df = get_intensities(
-        db,
-        experiment_id=experiment,
-        cluster_id=cluster,
-        structure_names=structure_names,
-        include_product_id=structure_names,
-        is_single_pathway=get_is_single_pathway(db, experiment, cluster),  # type: ignore[arg-type]
-    )
+    df = spectrum_data(db, experiment, cluster, structure_names)
     transmission_model = args.get("transmission_model")
     if transmission_model is not None:
         transmission_model = transmission_model[-1].decode()
     transform_intensity(df, transmission_model)
-    renderer = holoviews.renderer("bokeh").instance(mode="server")
     labels = args.get("labels", [b"true"])[-1].decode().lower() == "true"
-    plot = renderer.get_plot(basic_spectrogram(df, scale="sum"), doc)
-    figure = plot.state
-    figure.width *= 2
-    y_max = 1.15 if labels else 1
-    figure.y_range.end = y_max
-    figure.y_range.reset_end = y_max
-    figure.x_range.bounds = (0, 2 * figure.x_range.end)
-    figure.y_range.bounds = (0, y_max)
-    prepare_toolbar(figure)
-    if labels:
-        from .plotting.spectrogram import bokeh_labels
-
-        parts = (
-            structure_labels(db.db, df.product_id.unique().tolist())
-            if structure_names
-            else {}
-        )
-        bokeh_labels(figure, df, parts)
-    root = layout(  # type: ignore[call-arg]
-        [[figure]], sizing_mode="fixed"
-    )
-    doc.add_root(root)
+    doc.add_root(spectrum_figure(db, df, labels, structure_names))
 
 
 def explorer_bokeh(db, doc, *, layout="viewport", structure_names=None):
@@ -798,7 +764,6 @@ def create_app(
 
     bokeh = BokehASGI(
         {
-            "/spectrogram": partial(build_bokeh_document, spectrogram_bokeh),
             "/explorer": partial(build_bokeh_document, explorer_bokeh),
         }
     )

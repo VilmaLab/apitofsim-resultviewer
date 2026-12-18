@@ -36,7 +36,7 @@ def test_switch_experiment_with_selected_cluster(
     errors = watch_browser_errors(page)
     # Navigation does not need live Bokeh plot sessions.
     page.route(
-        "**/bokeh/**",
+        "**/bokeh/explorer/**",
         lambda route: route.fulfill(body="", content_type="application/javascript"),
     )
     page.set_default_navigation_timeout(60_000)

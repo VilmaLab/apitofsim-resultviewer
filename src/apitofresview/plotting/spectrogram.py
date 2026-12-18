@@ -36,19 +36,20 @@ def matplotlib_spectrogram(df, *, labels=True, scale=None):
     return holoviews.render(plot.opts(fig_inches=fig_inches, aspect=aspect))
 
 
-def bokeh_labels(figure, df, structures=None):
+def bokeh_labels(figure, df, structures=None, *, peak_source=None):
     from bokeh.core.properties import value
     from bokeh.events import DocumentReady
     from bokeh.models import ColumnDataSource, CustomJS
 
     peaks = df[df["intensity"] > 0]
-    if peaks.empty:
-        return
+    name = next(
+        key for key in ("product_label", "product_name", "product_id") if key in peaks
+    )
     source = ColumnDataSource(
         dict(
             mass=peaks["atomic_mass"].tolist(),
             intensity=peaks["intensity"].tolist(),
-            text=peaks.get("product_label", peaks["product_name"]).tolist(),
+            text=peaks[name].astype(str).tolist(),
             html=[
                 structures[i].html if i in structures else "" for i in peaks.product_id
             ]
@@ -87,9 +88,74 @@ def bokeh_labels(figure, df, structures=None):
         args=dict(plot=figure, source=source, leaders=leaders),
         code=(files("apitofresview.plotting") / "spectrogram_labels.js").read_text(),
     )
+    if peak_source is not None:
+        peak_source.js_on_change("data", callback)
     figure.js_on_event(DocumentReady, callback)
     for name in ("inner_width", "inner_height"):
         figure.js_on_change(name, callback)
     for axis in (figure.x_range, figure.y_range):
         for name in ("start", "end"):
             axis.js_on_change(name, callback)
+
+
+def build_spectrogram(df, *, labels=True, structures=None, scale=None, max_mass=None):
+    """Build a standalone figure from product_id, atomic_mass and intensity columns.
+
+    Pass scale="sum" for relative intensities, or leave values unchanged for
+    hypothetical peaks. A fixed max_mass keeps the axis stable across edits.
+    """
+    from bokeh.models import ColumnDataSource, Range1d
+    from bokeh.plotting import figure
+    from workingtitle.bokeh.workspace import prepare_toolbar
+
+    if scale not in (None, "sum"):
+        raise ValueError(f"Unknown spectrogram scale: {scale}")
+    if scale == "sum" and (total := df.intensity.sum()) > 0:
+        df = df.assign(intensity=df.intensity / total)
+    right = max_mass or max(1, df.atomic_mass.max() * 1.1)
+    top = max(1, df.intensity.max()) * (1.15 if labels else 1)
+    plot = figure(
+        width=600,
+        height=300,
+        sizing_mode="fixed" if labels else "stretch_width",
+        x_range=Range1d(0, right, bounds=(0, 2 * right)),
+        y_range=Range1d(0, top, bounds=(0, top)),
+        x_axis_label="m/z",
+        y_axis_label="Intensity",
+        tools="pan,wheel_zoom,box_zoom,reset,save",
+    )
+    prepare_toolbar(plot)
+    peaks = ColumnDataSource(
+        dict(
+            cluster_id=df.product_id.tolist(),
+            mass=df.atomic_mass.tolist(),
+            intensity=df.intensity.tolist(),
+        ),
+        name="spectrogram_peaks",
+    )
+    plot.segment("mass", 0, "mass", "intensity", source=peaks, line_width=2)
+    for name, color in (("selected", "#1d4ed8"), ("active", "#ea580c")):
+        overlay = ColumnDataSource(
+            dict(mass=[], intensity=[]), name=f"spectrogram_{name}"
+        )
+        plot.segment(
+            "mass",
+            0,
+            "mass",
+            "intensity",
+            source=overlay,
+            line_width=4,
+            line_color=color,
+        )
+    if labels:
+        bokeh_labels(plot, df, structures, peak_source=peaks)
+    return plot
+
+
+def spectrogram_json(figure):
+    """Serialize for an api-spectrogram application/json script in Jinja."""
+    from bokeh.embed import json_item
+    from jinja2.utils import htmlsafe_json_dumps
+
+    # Bokeh references require insertion order. Jinja's tojson sorts keys.
+    return htmlsafe_json_dumps(json_item(figure))

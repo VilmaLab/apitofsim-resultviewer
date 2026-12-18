@@ -211,6 +211,8 @@ preserves the order of Bokeh model definitions.
 - Listen for `cluster-hover`, `cluster-leave` and `cluster-select` on the element.
   Each event carries `detail.clusterId` and `detail.clusterIds`. Leaving clears
   the hover ID. Repeated taps cycle through coincident peaks.
+- Hover or focus a constituent pill to read its common name and highlight its
+  peak. Activating the label selects that cluster, even for coincident peaks.
 - Assign `peaks` an array of `{clusterId, mass, intensity, text?}` objects to
   replace the data in place. Supply display intensities in the existing axis
   range and plain text for replacement labels. Selection persists.

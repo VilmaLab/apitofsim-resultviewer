@@ -98,6 +98,33 @@ def test_constituent_label_navigation(page, browser_database, tmp_path):
         pill = page.locator('#content molecule-pill[common-name="Water"]')
         expect(pill).to_be_visible(timeout=30000)
         expect(pill).to_have_attribute("count", "2")
+        spectrum = page.locator("api-spectrogram")
+        spectrum.evaluate("""el => {
+            window.brushing = [];
+            for (const type of ['cluster-hover', 'cluster-leave', 'cluster-select'])
+                el.addEventListener(type, e => brushing.push([type, e.detail.clusterId]));
+        }""")
+        button = pill.get_by_role("button")
+        button.hover(timeout=5000)
+        tooltip = pill.get_by_role("tooltip")
+        expect(tooltip).to_have_text("Water")
+        expect(tooltip).to_be_in_viewport(ratio=1)
+        bounds = tooltip.bounding_box()
+        assert bounds["width"] > bounds["height"]
+        expect(spectrum).to_have_js_property("activeCluster", 1)
+        page.mouse.move(0, 0)
+        expect(tooltip).to_be_hidden()
+        expect(spectrum).to_have_js_property("activeCluster", None)
+        button.click()
+        expect(spectrum).to_have_js_property("selectedCluster", 1)
+        assert page.evaluate("brushing") == [
+            ["cluster-hover", 1],
+            ["cluster-leave", None],
+            ["cluster-hover", 1],
+            ["cluster-select", 1],
+        ]
+        page.keyboard.press("Escape")
+        expect(tooltip).to_be_hidden()
         page.get_by_role("link", name="Report", exact=True).last.click()
         page.get_by_label("Report:", exact=True).select_option(
             "experiment-cluster-report"

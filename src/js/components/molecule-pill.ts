@@ -10,6 +10,7 @@ class MoleculePill extends LitElement {
     mode: { type: String },
     pressed: { type: Boolean },
     open: { state: true },
+    floating: { type: Boolean },
   };
 
   declare charge: number;
@@ -17,6 +18,7 @@ class MoleculePill extends LitElement {
   declare commonName: string;
   declare mode: "label" | "static" | "filter";
   declare pressed: boolean;
+  declare floating: boolean;
   declare private open: boolean;
   private pinned = false;
 
@@ -26,6 +28,7 @@ class MoleculePill extends LitElement {
     this.count = 1;
     this.commonName = "";
     this.mode = "label";
+    this.floating = false;
     this.pressed = false;
     this.open = false;
   }
@@ -117,6 +120,15 @@ class MoleculePill extends LitElement {
       text-align: left;
       box-shadow: 0 4px 12px #0002;
     }
+    [role="tooltip"][popover] {
+      position: fixed;
+      inset: auto;
+      margin: 0;
+      transform: none;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      pointer-events: none;
+    }
   `;
 
   private close = () => {
@@ -142,16 +154,48 @@ class MoleculePill extends LitElement {
   private removeListeners() {
     window.removeEventListener("pointerdown", this.outside, true);
     window.removeEventListener("keydown", this.escape);
+    window.removeEventListener("scroll", this.positionTooltip, true);
+    window.removeEventListener("resize", this.positionTooltip);
   }
+
+  // A top-layer tooltip stays horizontal even in rotated spectrum labels.
+  private positionTooltip = () => {
+    const tip = this.renderRoot.querySelector<HTMLElement>("[popover]");
+    if (!tip?.matches(":popover-open")) return;
+    const rect = this.getBoundingClientRect();
+    const { width, height } = tip.getBoundingClientRect();
+    const left = rect.left + (rect.width - width) / 2;
+    const top =
+      rect.bottom + 4 + height <= innerHeight
+        ? rect.bottom + 4
+        : rect.top - height - 4;
+    tip.style.left = Math.max(4, Math.min(left, innerWidth - width - 4)) + "px";
+    tip.style.top = Math.max(4, top) + "px";
+  };
 
   protected updated() {
     if (!this.open) this.removeListeners();
+    const tip = this.renderRoot.querySelector<HTMLElement>("[popover]");
+    if (!tip || !this.isConnected) return;
+    tip.togglePopover(this.open);
+    if (!this.open) return;
+    this.positionTooltip();
+    window.addEventListener("scroll", this.positionTooltip, true);
+    window.addEventListener("resize", this.positionTooltip);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
     this.close();
     this.removeListeners();
+  }
+
+  private enter(event: PointerEvent) {
+    if (event.pointerType === "mouse") this.show();
+  }
+
+  private leave() {
+    if (!this.pinned) this.close();
   }
 
   private activate() {
@@ -172,40 +216,39 @@ class MoleculePill extends LitElement {
     const displayedCount = filter ? 1 : Math.max(1, this.count);
     const strong = Math.abs(this.charge) * displayedCount >= 2 ? "strong" : "";
     const interactive = filter || (this.mode === "label" && this.commonName);
+    const pill = interactive
+      ? html` <button
+          type="button"
+          class="pill ${color} ${strong}"
+          aria-pressed=${filter ? String(this.pressed) : nothing}
+          aria-describedby=${this.commonName ? "name" : nothing}
+          @pointerenter=${this.enter}
+          @pointerleave=${this.leave}
+          @focus=${this.show}
+          @blur=${this.close}
+          @click=${this.activate}
+        >
+          <slot></slot>
+        </button>`
+      : html` <span
+          class="pill ${color} ${strong}"
+          title=${this.commonName || nothing}
+          ><slot></slot
+        ></span>`;
     return html`
-      ${
-              interactive
-                ? html` <button
-                    type="button"
-                    class="pill ${color} ${strong}"
-                    aria-pressed=${filter ? String(this.pressed) : nothing}
-                    aria-describedby=${this.commonName ? "name" : nothing}
-                    @pointerenter=${(e: PointerEvent) => {
-                      if (e.pointerType === "mouse") this.show();
-                    }}
-                    @pointerleave=${() => {
-                      if (!this.pinned) this.close();
-                    }}
-                    @focus=${this.show}
-                    @blur=${this.close}
-                    @click=${this.activate}
-                  >
-                    <slot></slot>
-                  </button>`
-                : html` <span
-                    class="pill ${color} ${strong}"
-                    title=${this.commonName || nothing}
-                    ><slot></slot
-                  ></span>`
-            }
+      ${pill}
       ${!filter && this.count > 1 ? html`<sub>${this.count}</sub>` : nothing}
       ${
-              interactive && this.commonName
-                ? html` <span id="name" role="tooltip" ?hidden=${!this.open}
-                    >${this.commonName}</span
-                  >`
-                : nothing
-            }
+        interactive && this.commonName
+          ? html` <span
+              id="name"
+              role="tooltip"
+              popover=${this.floating ? "manual" : nothing}
+              ?hidden=${!this.open}
+              >${this.commonName}</span
+            >`
+          : nothing
+      }
     `;
   }
 }

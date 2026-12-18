@@ -12,7 +12,6 @@ from bokeh.resources import INLINE
 from playwright.sync_api import expect
 
 from apitofresview.plotting.spectrogram import (
-    bokeh_labels,
     build_spectrogram,
     matplotlib_spectrogram,
     spectrogram_json,
@@ -42,6 +41,10 @@ def test_peak_labels(backend, labels):
         names = [text.get_text() for text in figure.axes[0].texts]
     else:
         plot = build_spectrogram(df, labels=labels, scale="sum")
+        assert {type(tool).__name__ for tool in plot.tools} == {
+            "FullscreenTool",
+            "SaveTool",
+        }
         names = [
             name
             for item in plot.renderers
@@ -75,7 +78,7 @@ def test_label_checkbox_controls_both_views(page, live_server):
     page.wait_for_function(
         """() => window.Bokeh.documents.some(doc =>
             [...doc.all_models.values()].some(model =>
-                model.type === 'Figure' && model.y_range.end > 1
+                model.type === 'Figure' && model.y_range.end === 1
             )
         )"""
     )
@@ -152,21 +155,17 @@ def test_matplotlib_uses_upstream_layout(monkeypatch, tmp_path):
 
 
 def test_bokeh_dense_labels_relayout(page, tmp_path):
-    from bokeh.layouts import layout
-    from bokeh.plotting import figure
-
     doc = Document()
-    plot = figure(width=800, height=400, x_range=(90, 120), y_range=(0, 1.15))
     frame = pd.DataFrame(
         {
+            "product_id": list(range(12)),
             "atomic_mass": [100 + i * 0.1 for i in range(12)],
             "intensity": [0.5 + 0.03 * (i % 3) for i in range(12)],
             "product_name": [f"Long product name {i}" for i in range(12)],
         }
     )
-    plot.segment(x0=frame.atomic_mass, y0=0, x1=frame.atomic_mass, y1=frame.intensity)
-    bokeh_labels(plot, frame)
-    doc.add_root(layout([[plot]], sizing_mode="fixed"))
+    plot = build_spectrogram(frame)
+    doc.add_root(plot)
     path = tmp_path / "spectrogram.html"
     path.write_text(file_html(doc, INLINE, "Dense spectrogram"))
     errors = []
@@ -177,6 +176,9 @@ def test_bokeh_dense_labels_relayout(page, tmp_path):
         const source = doc.get_model_by_name('spectrogram_labels');
         const plot = [...doc.all_models.values()].find(m => m.type === 'Figure');
         if (!source || !(plot.inner_width > 0)) return false;
+        const axis = Bokeh.index.roots[0].axis_views.find(a => a.dimension === 1);
+        if (axis.rule_coords[1][1] !== 1 || Math.max(...axis.tick_coords.major[1]) !== 1 ||
+            plot.y_range.end !== 1) return false;
         const d = source.data;
         const ctx = document.createElement('canvas').getContext('2d');
         ctx.font = '10pt sans-serif';
@@ -196,47 +198,34 @@ def test_bokeh_dense_labels_relayout(page, tmp_path):
                 box[1] < b[3] && box[3] > b[1])) return false;
             const textRight = (box[2] - box[1]) * Math.SQRT1_2;
             const textTop = (box[2] + box[3]) * Math.SQRT1_2;
-            if (textRight > plot.inner_width + plot.min_border_right ||
-                textTop > plot.inner_height + plot.min_border_top) return false;
+            if (textRight > plot.inner_width || textTop > plot.inner_height + plot.min_border_top ||
+                (box[0] - box[3]) * Math.SQRT1_2 < 0 || y < 0) return false;
             boxes.push(box);
         }
         return boxes.length === 12 &&
             doc.get_model_by_name('spectrogram_label_leaders').data.xs.length === 12;
     }"""
     page.wait_for_function(check)
-    before = page.evaluate(
-        "Bokeh.documents[0].get_model_by_name('spectrogram_labels').data.y.slice()"
-    )
+    assert page.evaluate("Bokeh.index.roots[0].model.min_border_top > 5")
     page.evaluate("""() => {
-        const plot = [...Bokeh.documents[0].all_models.values()].find(m => m.type === 'Figure');
-        plot.x_range.start = 99;
-        plot.x_range.end = 104;
-        plot.y_range.start = .1;
-        plot.y_range.end = .9;
-        plot.width = 600;
+        const plot = Bokeh.index.roots[0].model;
+        plot.width = 920;
+        plot.height = 650;
     }""")
-    page.wait_for_function(
-        """before => {
-        const after = Bokeh.documents[0].get_model_by_name('spectrogram_labels').data.y;
-        return after.some((y, i) => Math.abs(y - before[i]) > .001);
-    }""",
-        arg=before,
-    )
+    page.wait_for_function("Bokeh.index.roots[0].model.inner_width > 800")
     page.wait_for_function(check)
     page.evaluate(
-        "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+        "Bokeh.index.roots[0].model.toolbar.tools.find(t => t.type === 'SaveTool').filename = 'spectrum'"
     )
+    with page.expect_download(timeout=5000) as download:
+        page.locator(".bk-tool-icon-save").click(timeout=5000)
+    assert download.value.suggested_filename == "spectrum.png"
+    page.locator(".bk-tool-icon-fullscreen").click(timeout=5000)
+    page.wait_for_function("document.fullscreenElement !== null")
+    page.wait_for_function(check)
+    page.evaluate("document.exitFullscreen()")
+    page.wait_for_function(check)
     page.screenshot(path=str(tmp_path / "spectrogram.png"), full_page=True)
-    page.evaluate("""() => {
-        const plot = [...Bokeh.documents[0].all_models.values()].find(m => m.type === 'Figure');
-        plot.x_range.start = 100.5;
-        plot.x_range.end = 101.1;
-    }""")
-    page.wait_for_function("""() => {
-        const doc = Bokeh.documents[0];
-        return doc.get_model_by_name('spectrogram_labels').data.x.filter(Number.isFinite).length === 7 &&
-            doc.get_model_by_name('spectrogram_label_leaders').data.xs.length === 7;
-    }""")
     assert errors == []
 
 
@@ -278,19 +267,15 @@ def test_standalone_linked_selection(page, live_server):
         ["cluster-leave", None],
     ]
     plot.evaluate("""el => {
-        figure.model.x_range.start = 10;
         el.peaks = [{clusterId: 2, mass: 45, intensity: 1, text: 'Updated'}];
     }""")
     page.wait_for_function("source('selected').data.mass[0] === 45")
-    assert page.evaluate(
-        "figure === Bokeh.index.roots[0] && figure.model.x_range.start === 10"
-    )
+    assert page.evaluate("figure === Bokeh.index.roots[0]")
     assert page.evaluate("source('labels').data.text") == ["Updated"]
     plot.evaluate("""el => {
-        el.resetView();
         el.peaks = [2, 4].map(clusterId => ({clusterId, mass: 40, intensity: 1}));
     }""")
-    page.wait_for_function("figure.model.x_range.start === 0")
+    page.wait_for_function("source('labels').data.x.every(Number.isFinite)")
     page.mouse.click(x, y)
     page.wait_for_function("source('selected').data.mass[0] === 40")
     expect(plot).to_have_js_property("selectedCluster", 4)

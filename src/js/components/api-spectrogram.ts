@@ -23,7 +23,6 @@ interface PlotView {
     };
     js_event_callbacks: Map<string, unknown[]> | Record<string, unknown[]>;
   };
-  reset(): void;
 }
 interface Views {
   roots: PlotView[];
@@ -118,10 +117,6 @@ class ApiSpectrogram extends LitElement {
     model.js_event_callbacks = callbacks;
     this.refresh();
     this.dispatchEvent(new Event("spectrogram-ready"));
-  }
-
-  resetView() {
-    this.views?.roots[0].reset();
   }
 
   private source(name: string) {

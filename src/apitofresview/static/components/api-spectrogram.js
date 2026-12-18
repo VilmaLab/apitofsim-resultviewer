@@ -617,9 +617,6 @@
       this.refresh();
       this.dispatchEvent(new Event("spectrogram-ready"));
     }
-    resetView() {
-      this.views?.roots[0].reset();
-    }
     source(name) {
       return this.views.roots[0].model.document.get_model_by_name(
         "spectrogram_" + name

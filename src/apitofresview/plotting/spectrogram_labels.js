@@ -20,11 +20,9 @@ cancelAnimationFrame(source._labelFrame);
 source._labelFrame = requestAnimationFrame(async () => {
   const width = plot.inner_width,
     height = plot.inner_height;
+  if (!(width > 0 && height > 0)) return;
   const xmin = plot.x_range.start,
-    xmax = plot.x_range.end;
-  const ymin = plot.y_range.start,
-    ymax = plot.y_range.end;
-  if (!(width > 0 && height > 0 && xmax > xmin && ymax > ymin)) return;
+    ymin = plot.y_range.start;
   const data = source.data;
   const view = Bokeh.index.find_one(plot);
   // Canvas exports retain the Unicode text glyph. On screen, cover that glyph
@@ -35,7 +33,7 @@ source._labelFrame = requestAnimationFrame(async () => {
       const node = document.createElement("span");
       node.innerHTML = html; // structure_labels escapes every database value
       node.style.cssText =
-        "position:absolute;pointer-events:none;white-space:nowrap;transform-origin:bottom left;transform:translateY(-100%) rotate(-45deg);background:white;font:10pt sans-serif";
+        "position:absolute;visibility:hidden;pointer-events:none;white-space:nowrap;transform-origin:bottom left;transform:translateY(-100%) rotate(-45deg);background:white;font:10pt sans-serif";
       view.canvas_view.overlays_el.appendChild(node);
       return node;
     });
@@ -60,29 +58,23 @@ source._labelFrame = requestAnimationFrame(async () => {
   const c = Math.SQRT1_2;
   const rotate = (x, y) => [(x + y) * c, (y - x) * c];
   const unrotate = (x, y) => [(x - y) * c, (x + y) * c];
-  const sx = (x) => ((x - xmin) * width) / (xmax - xmin);
-  const sy = (y) => ((y - ymin) * height) / (ymax - ymin);
-  const dx = (x) => xmin + (x * (xmax - xmin)) / width;
-  const dy = (y) => ymin + (y * (ymax - ymin)) / height;
-  const visible = data.mass
+  const order = data.mass
     .map((_, i) => i)
-    .filter(
-      (i) =>
-        data.mass[i] >= xmin &&
-        data.mass[i] <= xmax &&
-        data.intensity[i] >= ymin &&
-        data.intensity[i] <= ymax,
-    )
     .sort((a, b) => data.mass[b] - data.mass[a] || a - b);
-  const spikes = data.mass.map((mass, i) => [
-    rotate(sx(mass), sy(0)),
-    rotate(sx(mass), sy(data.intensity[i])),
-  ]);
-  const boxes = [];
-  const xs = [],
-    ys = [];
-  const x = Array(data.mass.length).fill(NaN);
-  const y = Array(data.mass.length).fill(NaN);
+  const metrics = data.text.map((text) => context.measureText(text));
+  source._pills?.forEach((node, i) => {
+    if (node) node.style.minWidth = Math.ceil(metrics[i].width + 2) + "px";
+  });
+  const sizes = metrics.map((m, i) => {
+    const node = source._pills?.[i];
+    return [
+      Math.max(m.width, node?.offsetWidth ?? 0) + 4,
+      Math.max(
+        m.actualBoundingBoxAscent + m.actualBoundingBoxDescent,
+        node?.offsetHeight ?? 0,
+      ) + 4,
+    ];
+  });
   // Segment/rectangle intersection in the rotated coordinate system.
   function intersects(box, line) {
     let lo = 0,
@@ -102,69 +94,90 @@ source._labelFrame = requestAnimationFrame(async () => {
     }
     return true;
   }
-  let top = height,
-    right = width;
-  for (const i of visible) {
-    const px = sx(data.mass[i]),
-      py = sy(data.intensity[i]);
-    const [rx, ry] = rotate(px, py);
-    const metrics = context.measureText(data.text[i]);
-    // Padding covers glyph bearings, descenders, and a gap between labels.
-    const node = source._pills?.[i];
-    if (node) node.style.minWidth = Math.ceil(metrics.width + 2) + "px";
-    const w = Math.max(metrics.width, node?.offsetWidth ?? 0) + 4;
-    const h =
-      Math.max(
-        metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent,
-        node?.offsetHeight ?? 0,
-      ) + 4;
-    let offset = 5,
-      box;
-    while (true) {
-      box = [
-        rx + offset - 2,
-        ry + offset - 2,
-        rx + offset + w,
-        ry + offset + h,
-      ];
-      const overlaps = boxes.some(
-        (b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1],
-      );
-      if (!overlaps && !spikes.some((line) => intersects(box, line))) break;
-      offset += 5;
+  // Fit in screen space before committing any range or label changes.
+  // Text keeps its pixel size as the peaks move, so recompute collisions
+  // after each reduction of the area occupied by the data.
+  const xmax = Math.max(initialRight, ...data.mass);
+  const ymax = plot.y_range.end;
+  function layout(dataWidth) {
+    const sx = (x) => ((x - xmin) * dataWidth) / (xmax - xmin);
+    const sy = (y) => ((y - ymin) * height) / (ymax - ymin);
+    const spikes = data.mass.map((mass, i) => [
+      rotate(sx(mass), 0),
+      rotate(sx(mass), sy(data.intensity[i])),
+    ]);
+    const boxes = [],
+      positions = [];
+    let top = 0,
+      right = 0;
+    for (const i of order) {
+      const px = sx(data.mass[i]),
+        py = sy(data.intensity[i]);
+      const [rx, ry] = rotate(px, py);
+      const [w, h] = sizes[i];
+      let offset = Math.max(5, h + 4 - px / c),
+        box;
+      while (true) {
+        box = [
+          rx + offset - 2,
+          ry + offset - 2,
+          rx + offset + w,
+          ry + offset + h,
+        ];
+        const overlaps = boxes.some(
+          (b) =>
+            box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1],
+        );
+        if (!overlaps && !spikes.some((line) => intersects(box, line))) break;
+        offset += 5;
+      }
+      boxes.push(box);
+      const [lx, ly] = unrotate(rx + offset, ry + offset);
+      positions[i] = [lx, ly];
+      right = Math.max(right, lx + w * c + 6);
+      top = Math.max(top, ly + (w + h) * c + 6);
     }
-    boxes.push(box);
-    const [lx, ly] = unrotate(rx + offset, ry + offset);
+    return { positions, top, right };
+  }
+
+  // Adjust only the mass range. Leave at least 220px for the peaks,
+  // growing the plot if a long label still cannot fit.
+  let dataWidth = width;
+  let result = layout(dataWidth);
+  while (result.right > width && dataWidth > 220) {
+    dataWidth = Math.max(220, dataWidth - Math.ceil(result.right - width));
+    result = layout(dataWidth);
+  }
+  if (result.right > width) {
+    plot.width += Math.ceil(result.right - width);
+    return;
+  }
+  // Reserve label space outside the intensity scale, keeping the height
+  // of the data frame and the position of its axis title unchanged.
+  const previous = plot.min_border_top ?? plot.min_border;
+  const margin = Math.max(plot.min_border, Math.ceil(result.top - height));
+  if (margin !== previous) {
+    plot.height += margin - previous;
+    plot.min_border_top = margin;
+  }
+  const dx = (x) => xmin + (x * (xmax - xmin)) / dataWidth;
+  const dy = (y) => ymin + (y * (ymax - ymin)) / height;
+  plot.x_range.end = dx(width);
+  const xs = [],
+    ys = [],
+    x = [],
+    y = [];
+  for (const [i, [lx, ly]] of result.positions.entries()) {
+    const node = source._pills?.[i];
     if (node) {
       node.style.left = view.frame.bbox.left + lx + "px";
-      node.style.top = view.frame.bbox.bottom - ly + "px";
+      node.style.top = margin + height - ly + "px";
       node.style.visibility = "visible";
     }
-    x[i] = dx(lx);
-    y[i] = dy(ly);
+    x.push(dx(lx));
+    y.push(dy(ly));
     xs.push([data.mass[i], data.mass[i], dx(lx + 5)]);
     ys.push([data.intensity[i], y[i], dy(ly + 5)]);
-    for (const [bx, by] of [
-      [box[0], box[1]],
-      [box[0], box[3]],
-      [box[2], box[1]],
-      [box[2], box[3]],
-    ]) {
-      const [cx, cy] = unrotate(bx, by);
-      top = Math.max(top, cy);
-      right = Math.max(right, cx);
-    }
-  }
-  // Keep the data frame the same size while adding room for displaced labels.
-  const extraTop = Math.max(0, Math.ceil(top - height) + 10);
-  const extraRight = Math.max(0, Math.ceil(right - width) + 10);
-  if (extraTop > plot.min_border_top) {
-    plot.height += extraTop - plot.min_border_top;
-    plot.min_border_top = extraTop;
-  }
-  if (extraRight > plot.min_border_right) {
-    plot.width += extraRight - plot.min_border_right;
-    plot.min_border_right = extraRight;
   }
   source.data = { ...data, x, y };
   leaders.data = { xs, ys };

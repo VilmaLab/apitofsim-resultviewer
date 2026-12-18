@@ -175,6 +175,48 @@ histories and is independent of event checkboxes and cumulative subtree scope.
 <details>
 <summary>Development, building, and tests</summary>
 
+## Embedding the standalone spectrogram
+
+The Bokeh spectrogram runs in the browser without a Bokeh server session.
+Load the matching BokehJS runtime before the packaged
+`static/components/api-spectrogram.js` bundle. Also load
+`static/components/molecule-pill.js` when using constituent labels.
+
+Prepare a pandas frame with `product_id`, `atomic_mass` and `intensity` columns.
+Use stable integer cluster IDs. Labels use `product_label`, then `product_name`,
+then the ID. The viewer uses `scale="sum"` for relative intensity. For a planning
+preview, use unit intensities and a fixed mass range.
+
+```python
+from apitofresview.plotting.spectrogram import build_spectrogram, spectrogram_json
+
+figure = build_spectrogram(frame, labels=False, max_mass=500)
+spectrum = spectrogram_json(figure)
+```
+
+Include the serialized figure in a Jinja template. The helper escapes HTML and
+preserves the order of Bokeh model definitions.
+
+```html
+<api-spectrogram style="display: block">
+  <script type="application/json">
+    {{ spectrum }}
+  </script>
+</api-spectrogram>
+```
+
+- Set `activeCluster` for hover and `selectedCluster` for persistent selection.
+  Both accept a numeric ID or `null`. The corresponding attributes are
+  `active-cluster` and `selected-cluster`.
+- Listen for `cluster-hover`, `cluster-leave` and `cluster-select` on the element.
+  Each event carries `detail.clusterId` and `detail.clusterIds`. Leaving clears
+  the hover ID. Repeated taps cycle through coincident peaks.
+- Assign `peaks` an array of `{clusterId, mass, intensity, text?}` objects to
+  replace the data in place. Supply display intensities in the existing axis
+  range and plain text for replacement labels. Zoom and selection persist.
+- Listen for `spectrogram-ready` after embedding. Call `resetView()` to restore
+  the original ranges.
+
 ## Developing
 
 ```bash

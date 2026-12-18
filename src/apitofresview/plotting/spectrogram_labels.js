@@ -1,6 +1,21 @@
 // Match apitofsim.relayout_labels: rotate -45 degrees, visit peaks from
 // right to left, then move each box up in five-pixel diagonal steps until
 // it clears the placed labels and the spectrum. Recompute in screen space.
+// A replacement peak set supplies plain text, never arbitrary HTML.
+if (cb_obj.name === "spectrogram_peaks") {
+  const { mass, intensity, text, cluster_id } = cb_obj.data;
+  const visible = mass.map((_, i) => i).filter((i) => intensity[i] > 0);
+  for (const pill of source._pills ?? []) pill?.remove();
+  source._pills = null;
+  source.data = {
+    mass: visible.map((i) => mass[i]),
+    intensity: visible.map((i) => intensity[i]),
+    text: visible.map((i) => text?.[i] ?? String(cluster_id[i])),
+    html: visible.map(() => ""),
+    x: visible.map(() => NaN),
+    y: visible.map(() => NaN),
+  };
+}
 cancelAnimationFrame(source._labelFrame);
 source._labelFrame = requestAnimationFrame(async () => {
   const width = plot.inner_width,
@@ -25,6 +40,7 @@ source._labelFrame = requestAnimationFrame(async () => {
       return node;
     });
     await customElements.whenDefined("molecule-pill");
+    if (source.data !== data) return;
     await Promise.all(
       source._pills.flatMap((node) =>
         node
@@ -36,6 +52,7 @@ source._labelFrame = requestAnimationFrame(async () => {
       ),
     );
   }
+  if (source.data !== data) return;
   for (const node of source._pills ?? [])
     if (node) node.style.visibility = "hidden";
   const context = document.createElement("canvas").getContext("2d");

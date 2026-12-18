@@ -6,10 +6,10 @@
   "scripts": {
     "build": "npm run build-css && npm run build-js",
     "build-css": "npx @tailwindcss/cli -i src/css/index.css -o src/apitofresview/static/index.css",
-    "build-js": "esbuild src/js/index.ts src/js/components/molecule-pill.ts --bundle --outbase=src/js --outdir=src/apitofresview/static",
+    "build-js": "esbuild src/js/index.ts src/js/components/molecule-pill.ts src/js/components/api-spectrogram.ts --bundle --outbase=src/js --outdir=src/apitofresview/static",
     "watch": "(trap 'kill 0' SIGINT; rm -f watchlogtmp; npm run watch-css >> watchlogtmp & npm run watch-js >> watchlogtmp & tail -f watchlogtmp & wait)",
     "watch-css": "npx @tailwindcss/cli -i src/css/index.css -o src/apitofresview/static/index.css --watch",
-    "watch-js": "esbuild src/js/index.ts src/js/components/molecule-pill.ts --bundle --outbase=src/js --outdir=src/apitofresview/static --watch"
+    "watch-js": "esbuild src/js/index.ts src/js/components/molecule-pill.ts src/js/components/api-spectrogram.ts --bundle --outbase=src/js --outdir=src/apitofresview/static --watch"
   },
   "devDependencies": {
     "@types/alpinejs": "^3.13.11",

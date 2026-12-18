@@ -1,8 +1,8 @@
 """Peak labels render and follow the page's shared spectrogram setting."""
 
+from importlib.resources import files
 from math import sqrt
 
-import holoviews
 import pandas as pd
 import pytest
 from bokeh.document import Document
@@ -11,7 +11,12 @@ from bokeh.models import GlyphRenderer, Text
 from bokeh.resources import INLINE
 from playwright.sync_api import expect
 
-from apitofresview.plotting.spectrogram import bokeh_labels, matplotlib_spectrogram
+from apitofresview.plotting.spectrogram import (
+    bokeh_labels,
+    build_spectrogram,
+    matplotlib_spectrogram,
+    spectrogram_json,
+)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -24,9 +29,9 @@ def headless_matplotlib():
 @pytest.mark.parametrize("backend", ["matplotlib", "bokeh"])
 @pytest.mark.parametrize("labels", [True, False])
 def test_peak_labels(backend, labels):
-    renderer = holoviews.renderer(backend)
     df = pd.DataFrame(
         {
+            "product_id": [2, 3, 1],
             "atomic_mass": [40.0, 60.0, 100.0],
             "intensity": [0.4, 0.0, 0.6],
             "product_name": ["Product A", "Neutral", "Parent"],
@@ -36,14 +41,10 @@ def test_peak_labels(backend, labels):
         figure = matplotlib_spectrogram(df, labels=labels, scale="sum")
         names = [text.get_text() for text in figure.axes[0].texts]
     else:
-        from apitofsim.plotting.spectrogram import basic_spectrogram
-
-        plot = renderer.get_plot(basic_spectrogram(df, scale="sum"))
-        if labels:
-            bokeh_labels(plot.state, df)
+        plot = build_spectrogram(df, labels=labels, scale="sum")
         names = [
             name
-            for item in plot.state.renderers
+            for item in plot.renderers
             if isinstance(item, GlyphRenderer) and isinstance(item.glyph, Text)
             for name in item.data_source.data[item.glyph.text]
         ]
@@ -237,3 +238,109 @@ def test_bokeh_dense_labels_relayout(page, tmp_path):
             doc.get_model_by_name('spectrogram_label_leaders').data.xs.length === 7;
     }""")
     assert errors == []
+
+
+def test_standalone_linked_selection(page, live_server):
+    errors, sockets = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("websocket", lambda socket: sockets.append(socket.url))
+    page.goto(f"{live_server}/experiment/cluster/spectrogram?experiment=1&cluster=1")
+    page.get_by_role("link", name="Bokeh", exact=True).click()
+    plot = page.locator("api-spectrogram")
+    expect(plot.locator(".bk-Canvas")).to_be_visible()
+    page.wait_for_function("""() => {
+        const view = Bokeh.index.roots[0];
+        return view?.frame.bbox.width > 0;
+    }""")
+    plot.evaluate("""el => {
+        window.events = [];
+        for (const type of ['cluster-hover', 'cluster-leave', 'cluster-select'])
+            el.addEventListener(type, e => events.push([type, e.detail.clusterId]));
+        window.figure = Bokeh.index.roots[0];
+        window.source = name => figure.model.document.get_model_by_name('spectrogram_' + name);
+        el.selectedCluster = 1;
+    }""")
+    page.wait_for_function("source('selected').data.mass[0] === 100")
+    x, y = page.evaluate("""() => {
+        const box = figure.canvas_view.el.getBoundingClientRect();
+        return [box.left + figure.frame.x_scale.compute(40) + 4,
+                box.top + figure.frame.y_scale.compute(0.2)];
+    }""")
+    page.mouse.move(x, y)
+    page.wait_for_function("source('active').data.mass[0] === 40", timeout=3000)
+    page.mouse.click(x, y)
+    page.wait_for_function("source('selected').data.mass[0] === 40", timeout=3000)
+    page.mouse.move(0, 0)
+    page.wait_for_function("source('active').data.mass.length === 0", timeout=3000)
+    assert page.evaluate("events") == [
+        ["cluster-hover", 2],
+        ["cluster-select", 2],
+        ["cluster-leave", None],
+    ]
+    plot.evaluate("""el => {
+        figure.model.x_range.start = 10;
+        el.peaks = [{clusterId: 2, mass: 45, intensity: 1, text: 'Updated'}];
+    }""")
+    page.wait_for_function("source('selected').data.mass[0] === 45")
+    assert page.evaluate(
+        "figure === Bokeh.index.roots[0] && figure.model.x_range.start === 10"
+    )
+    assert page.evaluate("source('labels').data.text") == ["Updated"]
+    plot.evaluate("""el => {
+        el.resetView();
+        el.peaks = [2, 4].map(clusterId => ({clusterId, mass: 40, intensity: 1}));
+    }""")
+    page.wait_for_function("figure.model.x_range.start === 0")
+    page.mouse.click(x, y)
+    page.wait_for_function("source('selected').data.mass[0] === 40")
+    expect(plot).to_have_js_property("selectedCluster", 4)
+    plot.evaluate("el => el.remove()")
+    assert page.evaluate("Bokeh.documents.length") == 0
+    assert not any("/bokeh/" in url for url in sockets)
+    assert not errors
+
+
+def test_hypothetical_spectrum_without_server(page):
+    df = pd.DataFrame(dict(product_id=[5, 8], atomic_mass=[20, 50], intensity=[1, 1]))
+    item = spectrogram_json(build_spectrogram(df, max_mass=120, labels=False))
+    page.set_content(
+        f'<api-spectrogram style="display:block;width:360px">'
+        f'<script type="application/json">{item}</script></api-spectrogram>'
+    )
+    page.add_script_tag(content=INLINE.js_raw[0])
+    page.add_script_tag(
+        content=(
+            files("apitofresview") / "static/components/api-spectrogram.js"
+        ).read_text()
+    )
+    plot = page.locator("api-spectrogram")
+    expect(plot.locator(".bk-Canvas")).to_be_visible()
+    plot.evaluate("el => el.setAttribute('active-cluster', '8')")
+    page.wait_for_function("""() =>
+        Bokeh.documents[0].get_model_by_name('spectrogram_active').data.mass[0] === 50
+    """)
+    assert page.evaluate("Bokeh.index.roots[0].model.x_range.end") == 120
+    assert plot.evaluate("el => el.scrollWidth <= el.clientWidth")
+    plot.evaluate("el => el.peaks = [{clusterId: 5, mass: 20, intensity: 1}]")
+    page.wait_for_function("""() =>
+        Bokeh.documents[0].get_model_by_name('spectrogram_active').data.mass.length === 0
+    """)
+
+
+def test_server_adapter_for_embedded_viewers(browser_database):
+    from types import SimpleNamespace
+
+    from apitofsim.workflow.db import ExperimentDatabase
+    from apitofresview.webapp import spectrogram_bokeh
+
+    doc = Document()
+    request = SimpleNamespace(arguments={"experiment": [b"1"], "cluster": [b"1"]})
+    adapter = SimpleNamespace(
+        session_context=SimpleNamespace(request=request), add_root=doc.add_root
+    )
+    with ExperimentDatabase(browser_database, readonly=True) as db:
+        spectrogram_bokeh(db, adapter, structure_names=True)
+    data = doc.get_model_by_name("spectrogram_peaks").data
+    assert dict(
+        zip(data["cluster_id"], data["intensity"], strict=True)
+    ) == pytest.approx({1: 0.6, 2: 0.4})

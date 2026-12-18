@@ -33,7 +33,9 @@ def matplotlib_spectrogram(df, *, labels=True, scale=None):
         ).opts(xlim=xlim, ylim=ylim, initial_hooks=[fix_limits])
         hook = relayout_labels(plot, names, fig_inches, aspect)
         plot *= names.opts(color="black", size=10, rotation=45, hooks=[hook])
-    return holoviews.render(plot.opts(fig_inches=fig_inches, aspect=aspect))
+    return holoviews.render(
+        plot.opts(fig_inches=fig_inches, aspect=aspect, show_frame=False)
+    )
 
 
 def bokeh_labels(figure, df, structures=None, *, peak_source=None):

@@ -558,7 +558,8 @@
       commonName: { attribute: "common-name" },
       mode: { type: String },
       pressed: { type: Boolean },
-      open: { state: true }
+      open: { state: true },
+      floating: { type: Boolean }
     };
     pinned = false;
     constructor() {
@@ -567,6 +568,7 @@
       this.count = 1;
       this.commonName = "";
       this.mode = "label";
+      this.floating = false;
       this.pressed = false;
       this.open = false;
     }
@@ -657,6 +659,15 @@
       text-align: left;
       box-shadow: 0 4px 12px #0002;
     }
+    [role="tooltip"][popover] {
+      position: fixed;
+      inset: auto;
+      margin: 0;
+      transform: none;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      pointer-events: none;
+    }
   `;
     close = () => {
       this.pinned = false;
@@ -677,14 +688,40 @@
     removeListeners() {
       window.removeEventListener("pointerdown", this.outside, true);
       window.removeEventListener("keydown", this.escape);
+      window.removeEventListener("scroll", this.positionTooltip, true);
+      window.removeEventListener("resize", this.positionTooltip);
     }
+    // A top-layer tooltip stays horizontal even in rotated spectrum labels.
+    positionTooltip = () => {
+      const tip = this.renderRoot.querySelector("[popover]");
+      if (!tip?.matches(":popover-open")) return;
+      const rect = this.getBoundingClientRect();
+      const { width, height } = tip.getBoundingClientRect();
+      const left = rect.left + (rect.width - width) / 2;
+      const top = rect.bottom + 4 + height <= innerHeight ? rect.bottom + 4 : rect.top - height - 4;
+      tip.style.left = Math.max(4, Math.min(left, innerWidth - width - 4)) + "px";
+      tip.style.top = Math.max(4, top) + "px";
+    };
     updated() {
       if (!this.open) this.removeListeners();
+      const tip = this.renderRoot.querySelector("[popover]");
+      if (!tip || !this.isConnected) return;
+      tip.togglePopover(this.open);
+      if (!this.open) return;
+      this.positionTooltip();
+      window.addEventListener("scroll", this.positionTooltip, true);
+      window.addEventListener("resize", this.positionTooltip);
     }
     disconnectedCallback() {
       super.disconnectedCallback();
       this.close();
       this.removeListeners();
+    }
+    enter(event) {
+      if (event.pointerType === "mouse") this.show();
+    }
+    leave() {
+      if (!this.pinned) this.close();
     }
     activate() {
       if (this.mode === "filter") {
@@ -702,32 +739,33 @@
       const displayedCount = filter ? 1 : Math.max(1, this.count);
       const strong = Math.abs(this.charge) * displayedCount >= 2 ? "strong" : "";
       const interactive = filter || this.mode === "label" && this.commonName;
+      const pill = interactive ? b2` <button
+          type="button"
+          class="pill ${color} ${strong}"
+          aria-pressed=${filter ? String(this.pressed) : A}
+          aria-describedby=${this.commonName ? "name" : A}
+          @pointerenter=${this.enter}
+          @pointerleave=${this.leave}
+          @focus=${this.show}
+          @blur=${this.close}
+          @click=${this.activate}
+        >
+          <slot></slot>
+        </button>` : b2` <span
+          class="pill ${color} ${strong}"
+          title=${this.commonName || A}
+          ><slot></slot
+        ></span>`;
       return b2`
-      ${interactive ? b2` <button
-                    type="button"
-                    class="pill ${color} ${strong}"
-                    aria-pressed=${filter ? String(this.pressed) : A}
-                    aria-describedby=${this.commonName ? "name" : A}
-                    @pointerenter=${(e4) => {
-        if (e4.pointerType === "mouse") this.show();
-      }}
-                    @pointerleave=${() => {
-        if (!this.pinned) this.close();
-      }}
-                    @focus=${this.show}
-                    @blur=${this.close}
-                    @click=${this.activate}
-                  >
-                    <slot></slot>
-                  </button>` : b2` <span
-                    class="pill ${color} ${strong}"
-                    title=${this.commonName || A}
-                    ><slot></slot
-                  ></span>`}
+      ${pill}
       ${!filter && this.count > 1 ? b2`<sub>${this.count}</sub>` : A}
-      ${interactive && this.commonName ? b2` <span id="name" role="tooltip" ?hidden=${!this.open}
-                    >${this.commonName}</span
-                  >` : A}
+      ${interactive && this.commonName ? b2` <span
+              id="name"
+              role="tooltip"
+              popover=${this.floating ? "manual" : A}
+              ?hidden=${!this.open}
+              >${this.commonName}</span
+            >` : A}
     `;
     }
   };

@@ -559,7 +559,19 @@
     frame = 0;
     generation = 0;
     render() {
-      return b2`<div></div>`;
+      return b2`<div
+      @peak-hover=${this.labelHover}
+      @peak-select=${this.labelSelect}
+    ></div>`;
+    }
+    labelHover(event) {
+      event.stopPropagation();
+      cancelAnimationFrame(this.frame);
+      this.hover(event.detail == null ? [] : [event.detail]);
+    }
+    labelSelect(event) {
+      event.stopPropagation();
+      this.select([event.detail]);
     }
     connectedCallback() {
       super.connectedCallback();
@@ -606,10 +618,7 @@
       ]);
       const select = (point) => {
         const ids = this.hit(point);
-        if (!ids.length) return;
-        const current = this.selectedCluster == null ? -1 : ids.indexOf(this.selectedCluster);
-        this.selectedCluster = ids[(current + 1) % ids.length];
-        this.notify("cluster-select", this.selectedCluster, ids);
+        this.select(ids);
       };
       callbacks.set("tap", [select]);
       callbacks.set("doubletap", [select]);
@@ -637,6 +646,12 @@
         ids.push(cluster_id[i5]);
       }
       return ids;
+    }
+    select(ids) {
+      if (!ids.length) return;
+      const current = this.selectedCluster == null ? -1 : ids.indexOf(this.selectedCluster);
+      this.selectedCluster = ids[(current + 1) % ids.length];
+      this.notify("cluster-select", this.selectedCluster, ids);
     }
     hover(ids) {
       const id = ids[0] ?? null;

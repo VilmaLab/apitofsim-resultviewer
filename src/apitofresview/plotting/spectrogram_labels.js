@@ -8,6 +8,7 @@ if (cb_obj.name === "spectrogram_peaks") {
   for (const pill of source._pills ?? []) pill?.remove();
   source._pills = null;
   source.data = {
+    cluster_id: visible.map((i) => cluster_id[i]),
     mass: visible.map((i) => mass[i]),
     intensity: visible.map((i) => intensity[i]),
     text: visible.map((i) => text?.[i] ?? String(cluster_id[i])),
@@ -26,14 +27,34 @@ source._labelFrame = requestAnimationFrame(async () => {
   const data = source.data;
   const view = Bokeh.index.find_one(plot);
   // Canvas exports retain the Unicode text glyph. On screen, cover that glyph
-  // with the corresponding measured group of static pills.
+  // with the corresponding measured group of interactive pills.
   if (!source._pills && data.html.some(Boolean) && view) {
-    source._pills = data.html.map((html) => {
+    source._pills = data.html.map((html, i) => {
       if (!html) return null;
       const node = document.createElement("span");
       node.innerHTML = html; // structure_labels escapes every database value
       node.style.cssText =
-        "position:absolute;visibility:hidden;pointer-events:none;white-space:nowrap;transform-origin:bottom left;transform:translateY(-100%) rotate(-45deg);background:white;font:10pt sans-serif";
+        "position:absolute;visibility:hidden;z-index:1;cursor:pointer;white-space:nowrap;transform-origin:bottom left;transform:translateY(-100%) rotate(-45deg);background:white;font:10pt sans-serif";
+      for (const pill of node.querySelectorAll("molecule-pill"))
+        pill.setAttribute("floating", "");
+      const hover = (active) =>
+        node.dispatchEvent(
+          new CustomEvent("peak-hover", {
+            bubbles: true,
+            composed: true,
+            detail: active ? data.cluster_id[i] : null,
+          }),
+        );
+      node.onpointerenter = node.onfocusin = () => hover(true);
+      node.onpointerleave = node.onfocusout = () => hover(false);
+      node.onclick = () =>
+        node.dispatchEvent(
+          new CustomEvent("peak-select", {
+            bubbles: true,
+            composed: true,
+            detail: data.cluster_id[i],
+          }),
+        );
       view.canvas_view.overlays_el.appendChild(node);
       return node;
     });

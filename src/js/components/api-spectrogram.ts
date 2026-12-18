@@ -54,7 +54,21 @@ class ApiSpectrogram extends LitElement {
   private generation = 0;
 
   render() {
-    return html`<div></div>`;
+    return html`<div
+      @peak-hover=${this.labelHover}
+      @peak-select=${this.labelSelect}
+    ></div>`;
+  }
+
+  private labelHover(event: CustomEvent<number | null>) {
+    event.stopPropagation();
+    cancelAnimationFrame(this.frame);
+    this.hover(event.detail == null ? [] : [event.detail]);
+  }
+
+  private labelSelect(event: CustomEvent<number>) {
+    event.stopPropagation();
+    this.select([event.detail]);
   }
 
   connectedCallback() {
@@ -104,12 +118,7 @@ class ApiSpectrogram extends LitElement {
     ]);
     const select = (point: Point) => {
       const ids = this.hit(point);
-      if (!ids.length) return;
-      // Repeated taps cycle through indistinguishable peaks.
-      const current =
-        this.selectedCluster == null ? -1 : ids.indexOf(this.selectedCluster);
-      this.selectedCluster = ids[(current + 1) % ids.length];
-      this.notify("cluster-select", this.selectedCluster, ids);
+      this.select(ids);
     };
     // Bokeh emits doubletap instead of tap for the second rapid click.
     callbacks.set("tap", [select]);
@@ -144,6 +153,15 @@ class ApiSpectrogram extends LitElement {
       ids.push(cluster_id![i]);
     }
     return ids;
+  }
+
+  private select(ids: number[]) {
+    if (!ids.length) return;
+    // Repeated taps cycle through indistinguishable peaks.
+    const current =
+      this.selectedCluster == null ? -1 : ids.indexOf(this.selectedCluster);
+    this.selectedCluster = ids[(current + 1) % ids.length];
+    this.notify("cluster-select", this.selectedCluster, ids);
   }
 
   private hover(ids: number[]) {

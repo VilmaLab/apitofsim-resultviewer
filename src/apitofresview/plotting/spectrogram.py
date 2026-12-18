@@ -47,11 +47,13 @@ def bokeh_labels(figure, df, structures=None, *, peak_source=None):
     )
     source = ColumnDataSource(
         dict(
+            cluster_id=peaks.product_id.tolist(),
             mass=peaks["atomic_mass"].tolist(),
             intensity=peaks["intensity"].tolist(),
             text=peaks[name].astype(str).tolist(),
             html=[
-                structures[i].html if i in structures else "" for i in peaks.product_id
+                structures[i].label_html if i in structures else ""
+                for i in peaks.product_id
             ]
             if structures
             else [""] * len(peaks),

@@ -560,6 +560,7 @@
     generation = 0;
     tooltip;
     labels = /* @__PURE__ */ new Map();
+    markersVisible = true;
     markers = /* @__PURE__ */ new Map();
     resize = new ResizeObserver(() => {
       this.positionLabel();
@@ -638,6 +639,16 @@
       this.dispatchEvent(new Event("spectrogram-ready"));
     }
     bindPeaks({ model, canvas_view }) {
+      const toggle = model.toolbar.tools.find(
+        (tool) => tool.name === "spectrogram_markers"
+      );
+      this.markersVisible = toggle?.active ?? true;
+      if (toggle) {
+        toggle.callback = () => {
+          this.markersVisible = !toggle.active;
+          this.drawMarkers();
+        };
+      }
       const existing = model.js_event_callbacks;
       const callbacks = new Map(
         existing instanceof Map ? existing : Object.entries(existing)
@@ -724,6 +735,11 @@
     }
     drawMarkers() {
       if (!this.views || !this.hasAttribute("linked")) return;
+      if (!this.markersVisible) {
+        for (const marker of this.markers.values()) marker.remove();
+        this.markers.clear();
+        return;
+      }
       const { frame, canvas_view, model } = this.views.roots[0];
       const base = frame.y_scale.compute(0);
       const stale = new Set(this.markers.keys());

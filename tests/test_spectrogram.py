@@ -388,7 +388,9 @@ def test_hover_labels(browser, touch):
         5: constituent_label("Water", "Water", [dict(charge=0, count=1, formula="H2O")])
     }
     item = spectrogram_json(
-        build_spectrogram(df, labels="hover", structures=structures, max_mass=120)
+        build_spectrogram(
+            df, labels="hover", structures=structures, max_mass=120, marker_toggle=True
+        )
     )
     page = browser.new_page(has_touch=touch)
     page.set_content(
@@ -459,6 +461,16 @@ def test_hover_labels(browser, touch):
         page.mouse.click(x, baseline - 9)
         expect(plot).to_have_js_property("selectedCluster", 9)
         page.mouse.move(0, 0)
+        expect(marker).to_have_css("background-color", "rgb(29, 78, 216)")
+        toggle = plot.get_by_title("Toggle markers for small peaks")
+        toggle.click()
+        expect(marker).to_have_count(0)
+        plot.evaluate("el => el.selectedCluster = null")
+        page.mouse.click(x, baseline - 9)
+        expect(plot).to_have_js_property("selectedCluster", 9)
+        expect(marker).to_have_count(0)
+        page.mouse.move(0, 0)
+        toggle.press("Enter")
         expect(marker).to_have_css("background-color", "rgb(29, 78, 216)")
     plot.evaluate("el => el.peaks = []")
     expect(plot.locator(".peak-marker")).to_have_count(0)

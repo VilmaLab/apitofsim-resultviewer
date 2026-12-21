@@ -428,6 +428,9 @@ def test_hover_labels(browser, touch):
         el.activeCluster = 8;
     }""")
     expect(tip).to_have_text("<b>safe</b>")
+    assert tip.bounding_box()["x"] + tip.bounding_box()["width"] <= page.evaluate(
+        "Bokeh.index.roots[0].canvas_view.el.getBoundingClientRect().left + Bokeh.index.roots[0].frame.bbox.right"
+    )
     assert plot.evaluate("el => el.scrollWidth <= el.clientWidth")
     assert page.evaluate("Bokeh.index.roots[0].model.x_range.end") == 120
     plot.evaluate("el => el.peaks = []")

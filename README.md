@@ -219,7 +219,8 @@ preserves the order of Bokeh model definitions.
   `active-cluster` and `selected-cluster`.
 - Listen for `cluster-hover`, `cluster-leave` and `cluster-select` on the element.
   Each event carries `detail.clusterId` and `detail.clusterIds`. Leaving clears
-  the hover ID. Repeated taps cycle through coincident peaks.
+  the hover ID. Repeated taps cycle through coincident peaks. In hover mode,
+  `detail.touch` identifies taps so hosts can keep the label visible.
 - Hover or focus a constituent pill to read its common name and highlight its
   peak. Activating the label selects that cluster, even for coincident peaks.
 - Assign `peaks` an array of `{clusterId, mass, intensity, text?}` objects to

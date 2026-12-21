@@ -17,7 +17,7 @@ type Columns = {
 };
 interface PlotView {
   canvas_view: { events_el: HTMLElement; overlays_el: HTMLElement };
-  frame: { x_scale: Scale; y_scale: Scale };
+  frame: { x_scale: Scale; y_scale: Scale; bbox: { right: number } };
   model: {
     document: {
       get_model_by_name(name: string): { data: Columns; tags: unknown[] };
@@ -192,17 +192,21 @@ class ApiSpectrogram extends LitElement {
       height = tip.offsetHeight;
     const left = Math.max(0, -box.left),
       top = Math.max(0, -box.top);
-    const right = Math.min(box.width, innerWidth - box.left);
+    const right = Math.min(frame.bbox.right, innerWidth - box.left);
     const bottom = Math.min(box.height, innerHeight - box.top);
+    // Keep the toolbar clear and prefer a side placement for unit-height peaks.
+    const above = y - height - 8 >= top;
+    const preferredX = above
+      ? x - width / 2
+      : x + width + 12 <= right
+        ? x + 8
+        : x - width - 8;
     tip.style.left =
-      Math.max(left + 4, Math.min(x - width / 2, right - width - 4)) + "px";
+      Math.max(left + 4, Math.min(preferredX, right - width - 4)) + "px";
     tip.style.top =
       Math.max(
         top + 4,
-        Math.min(
-          y - height - 8 >= top ? y - height - 8 : y + 8,
-          bottom - height - 4,
-        ),
+        Math.min(above ? y - height - 8 : y + 8, bottom - height - 4),
       ) + "px";
   }
 

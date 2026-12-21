@@ -16,11 +16,11 @@ type Columns = {
   text?: string[];
 };
 interface PlotView {
-  canvas_view: { events_el: HTMLElement };
+  canvas_view: { events_el: HTMLElement; overlays_el: HTMLElement };
   frame: { x_scale: Scale; y_scale: Scale };
   model: {
     document: {
-      get_model_by_name(name: string): { data: Columns };
+      get_model_by_name(name: string): { data: Columns; tags: unknown[] };
     };
     js_event_callbacks: Map<string, unknown[]> | Record<string, unknown[]>;
   };
@@ -53,6 +53,10 @@ class ApiSpectrogram extends LitElement {
   private views?: Views;
   private frame = 0;
   private generation = 0;
+  private tooltip?: HTMLDivElement;
+  private labels = new Map<number, string>();
+  private resize = new ResizeObserver(() => this.positionLabel());
+  private touch = false;
 
   render() {
     return html`<div
@@ -63,12 +67,14 @@ class ApiSpectrogram extends LitElement {
 
   private labelHover(event: CustomEvent<number | null>) {
     event.stopPropagation();
+    if (!this.hasAttribute("linked")) return;
     cancelAnimationFrame(this.frame);
     this.hover(event.detail == null ? [] : [event.detail]);
   }
 
   private labelSelect(event: CustomEvent<number>) {
     event.stopPropagation();
+    if (!this.hasAttribute("linked")) return;
     this.select([event.detail]);
   }
 
@@ -81,6 +87,10 @@ class ApiSpectrogram extends LitElement {
     super.disconnectedCallback();
     ++this.generation;
     cancelAnimationFrame(this.frame);
+    this.resize.disconnect();
+    this.tooltip?.remove();
+    this.tooltip = undefined;
+    document.removeEventListener("pointerdown", this.clearTouch, true);
     if (this.views) dispose(this.views);
     this.views = undefined;
   }
@@ -100,7 +110,30 @@ class ApiSpectrogram extends LitElement {
       return;
     }
     this.views = views;
-    const { model, canvas_view } = views.roots[0];
+    const { canvas_view } = views.roots[0];
+    const [mode, labels] = this.source("peaks").tags;
+    if (mode === "hover") {
+      this.labels = new Map(labels as [number, string][]);
+      const tip = document.createElement("div");
+      tip.setAttribute("role", "tooltip");
+      tip.hidden = true;
+      tip.style.cssText =
+        "position:absolute;pointer-events:none;z-index:2;max-width:calc(100% - 8px);width:max-content;box-sizing:border-box;overflow-wrap:anywhere;padding:4px;background:white;border:1px solid #d1d5db;border-radius:6px;color:black;font:10pt sans-serif";
+      canvas_view.overlays_el.append(tip);
+      this.tooltip = tip;
+      this.resize.observe(canvas_view.overlays_el);
+      this.resize.observe(tip);
+      canvas_view.events_el.addEventListener("pointerdown", (e) => {
+        this.touch = e.pointerType === "touch";
+      });
+    }
+    if (this.tooltip || this.hasAttribute("linked"))
+      this.bindPeaks(views.roots[0]);
+    this.refresh();
+    this.dispatchEvent(new Event("spectrogram-ready"));
+  }
+
+  private bindPeaks({ model, canvas_view }: PlotView) {
     const existing = model.js_event_callbacks;
     const callbacks = new Map(
       existing instanceof Map ? existing : Object.entries(existing),
@@ -110,7 +143,8 @@ class ApiSpectrogram extends LitElement {
         cancelAnimationFrame(this.frame);
         this.frame = requestAnimationFrame(() => {
           const ids = this.hit(point);
-          canvas_view.events_el.style.cursor = ids.length ? "pointer" : "";
+          canvas_view.events_el.style.cursor =
+            ids.length && this.hasAttribute("linked") ? "pointer" : "";
           this.hover(ids);
         });
       },
@@ -119,19 +153,76 @@ class ApiSpectrogram extends LitElement {
       () => {
         cancelAnimationFrame(this.frame);
         canvas_view.events_el.style.cursor = "";
-        this.hover([]);
+        if (!this.touch) this.hover([]);
       },
     ]);
     const select = (point: Point) => {
       const ids = this.hit(point);
-      this.select(ids);
+      if (this.hasAttribute("linked")) this.select(ids);
+      if (this.touch && ids.length) {
+        this.hover([
+          this.hasAttribute("linked") ? this.selectedCluster! : ids[0],
+        ]);
+        document.addEventListener("pointerdown", this.clearTouch, {
+          capture: true,
+          once: true,
+        });
+      }
     };
     // Bokeh emits doubletap instead of tap for the second rapid click.
     callbacks.set("tap", [select]);
     callbacks.set("doubletap", [select]);
     model.js_event_callbacks = callbacks;
-    this.refresh();
-    this.dispatchEvent(new Event("spectrogram-ready"));
+  }
+
+  private clearTouch = () => {
+    this.touch = false;
+    this.hover([]);
+  };
+
+  private positionLabel() {
+    const tip = this.tooltip;
+    if (!tip || tip.hidden || !this.views) return;
+    const { frame, canvas_view } = this.views.roots[0];
+    const { mass, intensity } = this.source("active").data;
+    const box = canvas_view.overlays_el.getBoundingClientRect();
+    const x = frame.x_scale.compute(mass[0]);
+    const y = frame.y_scale.compute(intensity[0]);
+    const width = tip.offsetWidth,
+      height = tip.offsetHeight;
+    const left = Math.max(0, -box.left),
+      top = Math.max(0, -box.top);
+    const right = Math.min(box.width, innerWidth - box.left);
+    const bottom = Math.min(box.height, innerHeight - box.top);
+    tip.style.left =
+      Math.max(left + 4, Math.min(x - width / 2, right - width - 4)) + "px";
+    tip.style.top =
+      Math.max(
+        top + 4,
+        Math.min(
+          y - height - 8 >= top ? y - height - 8 : y + 8,
+          bottom - height - 4,
+        ),
+      ) + "px";
+  }
+
+  private showLabel(index: number) {
+    const tip = this.tooltip;
+    if (!tip) return;
+    const { cluster_id, intensity, text } = this.source("peaks").data;
+    tip.hidden = index < 0 || !(intensity[index] > 0);
+    if (tip.hidden) return;
+    const id = cluster_id![index];
+    const pills = this.labels.get(id);
+    if (pills) {
+      // Only escaped ClusterLabel markup from the Python figure is trusted.
+      tip.innerHTML = pills;
+      const group = tip.querySelector("span");
+      if (group) group.style.flexWrap = "wrap";
+    } else {
+      tip.textContent = text?.[index] ?? String(id);
+    }
+    this.positionLabel();
   }
 
   private source(name: string) {
@@ -182,7 +273,7 @@ class ApiSpectrogram extends LitElement {
       new CustomEvent(type, {
         bubbles: true,
         composed: true,
-        detail: { clusterId, clusterIds },
+        detail: { clusterId, clusterIds, touch: this.touch },
       }),
     );
   }
@@ -218,6 +309,7 @@ class ApiSpectrogram extends LitElement {
       i < 0
         ? { mass: [], intensity: [] }
         : { mass: [mass[i]], intensity: [intensity[i]] };
+    if (name === "active") this.showLabel(i);
   }
 }
 customElements.define("api-spectrogram", ApiSpectrogram);

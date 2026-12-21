@@ -187,10 +187,17 @@ Use stable integer cluster IDs. Labels use `product_label`, then `product_name`,
 then the ID. The viewer uses `scale="sum"` for relative intensity. For a planning
 preview, use unit intensities and a fixed mass range.
 
+Choose `labels="always"` (default, also `True`) for permanent labels,
+`"never"` (also `False`) for no labels, or `"hover"` to show a floating label
+on hover, linked highlighting or touch. The latter two modes stretch to the
+available width. For hover labels, pass a `structures` mapping of cluster IDs
+to ClusterLabel objects for all potential variants. These pills survive peak
+replacement and fall back to plain text for unknown IDs.
+
 ```python
 from apitofresview.plotting.spectrogram import build_spectrogram, spectrogram_json
 
-figure = build_spectrogram(frame, labels=False, max_mass=500)
+figure = build_spectrogram(frame, labels='hover', max_mass=500)
 spectrum = spectrogram_json(figure)
 ```
 
@@ -198,13 +205,15 @@ Include the serialized figure in a Jinja template. The helper escapes HTML and
 preserves the order of Bokeh model definitions.
 
 ```html
-<api-spectrogram style="display: block">
+<api-spectrogram linked style="display: block">
   <script type="application/json">
     {{ spectrum }}
   </script>
 </api-spectrogram>
 ```
 
+- Add `linked` to opt into peak interaction and selection. Omit it for a
+  display-only spectrum. Hover labels still work when requested.
 - Set `activeCluster` for hover and `selectedCluster` for persistent selection.
   Both accept a numeric ID or `null`. The corresponding attributes are
   `active-cluster` and `selected-cluster`.
@@ -216,7 +225,7 @@ preserves the order of Bokeh model definitions.
 - Assign `peaks` an array of `{clusterId, mass, intensity, text?}` objects to
   replace the data in place. Supply display intensities in the existing axis
   range and plain text for replacement labels. Selection persists.
-- Listen for `spectrogram-ready` after embedding. Labelled plots adjust the
+- Listen for `spectrogram-ready` after embedding. Permanently labelled plots adjust the
   mass range and reserve extra space above the 0–1 intensity axis as needed.
   The toolbar provides fullscreen and save.
 

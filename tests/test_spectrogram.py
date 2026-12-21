@@ -256,6 +256,22 @@ def test_standalone_linked_selection(page, live_server):
         const view = Bokeh.index.roots[0];
         return view?.frame.bbox.width > 0;
     }""")
+    # The viewer has no linked controls. Its peaks must stay passive.
+    point = page.evaluate("""() => {
+        const view = Bokeh.index.roots[0];
+        const box = view.canvas_view.el.getBoundingClientRect();
+        return [box.x + view.frame.x_scale.compute(40), box.y + view.frame.y_scale.compute(0.2)];
+    }""")
+    page.mouse.move(*point)
+    page.mouse.click(*point)
+    assert plot.evaluate("el => el.activeCluster == null && el.selectedCluster == null")
+    # Mount the same figure as an explicitly linked embed.
+    plot.evaluate("""el => {
+        const linked = el.cloneNode(true);
+        linked.setAttribute('linked', '');
+        el.replaceWith(linked);
+    }""")
+    expect(plot.locator(".bk-Canvas")).to_be_visible()
     plot.evaluate("""el => {
         window.events = [];
         for (const type of ['cluster-hover', 'cluster-leave', 'cluster-select'])
@@ -358,3 +374,62 @@ def test_server_adapter_for_embedded_viewers(browser_database):
     assert dict(
         zip(data["cluster_id"], data["intensity"], strict=True)
     ) == pytest.approx({1: 0.6, 2: 0.4})
+
+
+@pytest.mark.parametrize("touch", [False, True])
+def test_hover_labels(browser, touch):
+    from apitofresview.cluster_labels import constituent_label
+
+    df = pd.DataFrame(
+        dict(product_id=[5, 8], atomic_mass=[20, 118], intensity=[1, 0.3])
+    )
+    structures = {
+        5: constituent_label("Water", "Water", [dict(charge=0, count=1, formula="H2O")])
+    }
+    item = spectrogram_json(
+        build_spectrogram(df, labels="hover", structures=structures, max_mass=120)
+    )
+    page = browser.new_page(has_touch=touch)
+    page.set_content(
+        f'<api-spectrogram linked style="display:block;width:360px">'
+        f'<script type="application/json">{item}</script></api-spectrogram>'
+    )
+    page.add_script_tag(content=INLINE.js_raw[0])
+    for name in ("molecule-pill", "api-spectrogram"):
+        page.add_script_tag(
+            content=(
+                files("apitofresview") / f"static/components/{name}.js"
+            ).read_text()
+        )
+    plot = page.locator("api-spectrogram")
+    expect(plot.locator(".bk-Canvas")).to_be_visible()
+    tip = plot.get_by_role("tooltip")
+    expect(tip).to_be_hidden()
+    page.wait_for_function("Bokeh.index.roots[0]?.frame.bbox.width > 0")
+    x, y = page.evaluate("""() => {
+        const view = Bokeh.index.roots[0];
+        const box = view.canvas_view.el.getBoundingClientRect();
+        return [box.x + view.frame.x_scale.compute(20), box.y + view.frame.y_scale.compute(0.5)];
+    }""")
+    if touch:
+        page.touchscreen.tap(x, y)
+    else:
+        page.mouse.move(x, y)
+    expect(tip.locator("molecule-pill")).to_have_text("H₂O")
+    expect(tip).to_be_visible()
+    assert tip.bounding_box()["y"] >= plot.bounding_box()["y"]
+    if touch:
+        page.touchscreen.tap(x + 40, y)
+    else:
+        page.mouse.move(x + 40, y)
+    expect(tip).to_be_hidden()
+    plot.evaluate("""el => {
+        el.peaks = [{clusterId:8, mass:118, intensity:0.3, text:'<b>safe</b>'}];
+        el.activeCluster = 8;
+    }""")
+    expect(tip).to_have_text("<b>safe</b>")
+    assert plot.evaluate("el => el.scrollWidth <= el.clientWidth")
+    assert page.evaluate("Bokeh.index.roots[0].model.x_range.end") == 120
+    plot.evaluate("el => el.peaks = []")
+    expect(tip).to_be_hidden()
+    page.close()

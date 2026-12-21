@@ -111,18 +111,10 @@ def test_constituent_label_navigation(page, browser_database, tmp_path):
         expect(tooltip).to_be_in_viewport(ratio=1)
         bounds = tooltip.bounding_box()
         assert bounds["width"] > bounds["height"]
-        expect(spectrum).to_have_js_property("activeCluster", 1)
         page.mouse.move(0, 0)
         expect(tooltip).to_be_hidden()
-        expect(spectrum).to_have_js_property("activeCluster", None)
         button.click()
-        expect(spectrum).to_have_js_property("selectedCluster", 1)
-        assert page.evaluate("brushing") == [
-            ["cluster-hover", 1],
-            ["cluster-leave", None],
-            ["cluster-hover", 1],
-            ["cluster-select", 1],
-        ]
+        assert page.evaluate("brushing") == []
         page.keyboard.press("Escape")
         expect(tooltip).to_be_hidden()
         page.get_by_role("link", name="Report", exact=True).last.click()

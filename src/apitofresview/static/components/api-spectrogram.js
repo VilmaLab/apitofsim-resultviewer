@@ -558,6 +558,10 @@
     views;
     frame = 0;
     generation = 0;
+    tooltip;
+    labels = /* @__PURE__ */ new Map();
+    resize = new ResizeObserver(() => this.positionLabel());
+    touch = false;
     render() {
       return b2`<div
       @peak-hover=${this.labelHover}
@@ -566,11 +570,13 @@
     }
     labelHover(event) {
       event.stopPropagation();
+      if (!this.hasAttribute("linked")) return;
       cancelAnimationFrame(this.frame);
       this.hover(event.detail == null ? [] : [event.detail]);
     }
     labelSelect(event) {
       event.stopPropagation();
+      if (!this.hasAttribute("linked")) return;
       this.select([event.detail]);
     }
     connectedCallback() {
@@ -581,6 +587,10 @@
       super.disconnectedCallback();
       ++this.generation;
       cancelAnimationFrame(this.frame);
+      this.resize.disconnect();
+      this.tooltip?.remove();
+      this.tooltip = void 0;
+      document.removeEventListener("pointerdown", this.clearTouch, true);
       if (this.views) dispose(this.views);
       this.views = void 0;
     }
@@ -599,7 +609,28 @@
         return;
       }
       this.views = views;
-      const { model, canvas_view } = views.roots[0];
+      const { canvas_view } = views.roots[0];
+      const [mode, labels] = this.source("peaks").tags;
+      if (mode === "hover") {
+        this.labels = new Map(labels);
+        const tip = document.createElement("div");
+        tip.setAttribute("role", "tooltip");
+        tip.hidden = true;
+        tip.style.cssText = "position:absolute;pointer-events:none;z-index:2;max-width:calc(100% - 8px);width:max-content;box-sizing:border-box;overflow-wrap:anywhere;padding:4px;background:white;border:1px solid #d1d5db;border-radius:6px;color:black;font:10pt sans-serif";
+        canvas_view.overlays_el.append(tip);
+        this.tooltip = tip;
+        this.resize.observe(canvas_view.overlays_el);
+        this.resize.observe(tip);
+        canvas_view.events_el.addEventListener("pointerdown", (e4) => {
+          this.touch = e4.pointerType === "touch";
+        });
+      }
+      if (this.tooltip || this.hasAttribute("linked"))
+        this.bindPeaks(views.roots[0]);
+      this.refresh();
+      this.dispatchEvent(new Event("spectrogram-ready"));
+    }
+    bindPeaks({ model, canvas_view }) {
       const existing = model.js_event_callbacks;
       const callbacks = new Map(
         existing instanceof Map ? existing : Object.entries(existing)
@@ -609,7 +640,7 @@
           cancelAnimationFrame(this.frame);
           this.frame = requestAnimationFrame(() => {
             const ids = this.hit(point);
-            canvas_view.events_el.style.cursor = ids.length ? "pointer" : "";
+            canvas_view.events_el.style.cursor = ids.length && this.hasAttribute("linked") ? "pointer" : "";
             this.hover(ids);
           });
         }
@@ -618,18 +649,67 @@
         () => {
           cancelAnimationFrame(this.frame);
           canvas_view.events_el.style.cursor = "";
-          this.hover([]);
+          if (!this.touch) this.hover([]);
         }
       ]);
       const select = (point) => {
         const ids = this.hit(point);
-        this.select(ids);
+        if (this.hasAttribute("linked")) this.select(ids);
+        if (this.touch && ids.length) {
+          this.hover([
+            this.hasAttribute("linked") ? this.selectedCluster : ids[0]
+          ]);
+          document.addEventListener("pointerdown", this.clearTouch, {
+            capture: true,
+            once: true
+          });
+        }
       };
       callbacks.set("tap", [select]);
       callbacks.set("doubletap", [select]);
       model.js_event_callbacks = callbacks;
-      this.refresh();
-      this.dispatchEvent(new Event("spectrogram-ready"));
+    }
+    clearTouch = () => {
+      this.touch = false;
+      this.hover([]);
+    };
+    positionLabel() {
+      const tip = this.tooltip;
+      if (!tip || tip.hidden || !this.views) return;
+      const { frame, canvas_view } = this.views.roots[0];
+      const { mass, intensity } = this.source("active").data;
+      const box = canvas_view.overlays_el.getBoundingClientRect();
+      const x2 = frame.x_scale.compute(mass[0]);
+      const y3 = frame.y_scale.compute(intensity[0]);
+      const width = tip.offsetWidth, height = tip.offsetHeight;
+      const left = Math.max(0, -box.left), top = Math.max(0, -box.top);
+      const right = Math.min(box.width, innerWidth - box.left);
+      const bottom = Math.min(box.height, innerHeight - box.top);
+      tip.style.left = Math.max(left + 4, Math.min(x2 - width / 2, right - width - 4)) + "px";
+      tip.style.top = Math.max(
+        top + 4,
+        Math.min(
+          y3 - height - 8 >= top ? y3 - height - 8 : y3 + 8,
+          bottom - height - 4
+        )
+      ) + "px";
+    }
+    showLabel(index) {
+      const tip = this.tooltip;
+      if (!tip) return;
+      const { cluster_id, intensity, text } = this.source("peaks").data;
+      tip.hidden = index < 0 || !(intensity[index] > 0);
+      if (tip.hidden) return;
+      const id = cluster_id[index];
+      const pills = this.labels.get(id);
+      if (pills) {
+        tip.innerHTML = pills;
+        const group = tip.querySelector("span");
+        if (group) group.style.flexWrap = "wrap";
+      } else {
+        tip.textContent = text?.[index] ?? String(id);
+      }
+      this.positionLabel();
     }
     source(name) {
       return this.views.roots[0].model.document.get_model_by_name(
@@ -669,7 +749,7 @@
         new CustomEvent(type, {
           bubbles: true,
           composed: true,
-          detail: { clusterId, clusterIds }
+          detail: { clusterId, clusterIds, touch: this.touch }
         })
       );
     }
@@ -699,6 +779,7 @@
       const { mass, intensity, cluster_id } = this.source("peaks").data;
       const i5 = id == null ? -1 : cluster_id.indexOf(id);
       this.source(name).data = i5 < 0 ? { mass: [], intensity: [] } : { mass: [mass[i5]], intensity: [intensity[i5]] };
+      if (name === "active") this.showLabel(i5);
     }
   };
   customElements.define("api-spectrogram", ApiSpectrogram);

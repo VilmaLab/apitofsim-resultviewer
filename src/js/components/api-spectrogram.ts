@@ -19,6 +19,10 @@ interface PlotView {
   canvas_view: { events_el: HTMLElement; overlays_el: HTMLElement };
   frame: { x_scale: Scale; y_scale: Scale; bbox: { right: number } };
   model: {
+    renderers: {
+      data_source?: { name: string; data: Columns };
+      glyph: { line_color: { value: string } };
+    }[];
     document: {
       get_model_by_name(name: string): { data: Columns; tags: unknown[] };
     };
@@ -55,7 +59,11 @@ class ApiSpectrogram extends LitElement {
   private generation = 0;
   private tooltip?: HTMLDivElement;
   private labels = new Map<number, string>();
-  private resize = new ResizeObserver(() => this.positionLabel());
+  private markers = new Map<string, HTMLDivElement>();
+  private resize = new ResizeObserver(() => {
+    this.positionLabel();
+    this.drawMarkers();
+  });
   private touch = false;
 
   render() {
@@ -88,6 +96,7 @@ class ApiSpectrogram extends LitElement {
     ++this.generation;
     cancelAnimationFrame(this.frame);
     this.resize.disconnect();
+    this.markers.clear();
     this.tooltip?.remove();
     this.tooltip = undefined;
     document.removeEventListener("pointerdown", this.clearTouch, true);
@@ -121,15 +130,18 @@ class ApiSpectrogram extends LitElement {
         "position:absolute;pointer-events:none;z-index:2;max-width:calc(100% - 8px);width:max-content;box-sizing:border-box;overflow-wrap:anywhere;padding:4px;background:white;border:1px solid #d1d5db;border-radius:6px;color:black;font:10pt sans-serif";
       canvas_view.overlays_el.append(tip);
       this.tooltip = tip;
-      this.resize.observe(canvas_view.overlays_el);
+
       this.resize.observe(tip);
       canvas_view.events_el.addEventListener("pointerdown", (e) => {
         this.touch = e.pointerType === "touch";
       });
     }
-    if (this.tooltip || this.hasAttribute("linked"))
+    if (this.tooltip || this.hasAttribute("linked")) {
+      this.resize.observe(canvas_view.overlays_el);
       this.bindPeaks(views.roots[0]);
+    }
     this.refresh();
+    this.drawMarkers();
     this.dispatchEvent(new Event("spectrogram-ready"));
   }
 
@@ -235,9 +247,53 @@ class ApiSpectrogram extends LitElement {
     );
   }
 
+  private drawMarkers() {
+    if (!this.views || !this.hasAttribute("linked")) return;
+    const { frame, canvas_view, model } = this.views.roots[0];
+    const base = frame.y_scale.compute(0);
+    const stale = new Set(this.markers.keys());
+    // Follow Bokeh paint order so hover takes precedence over selection.
+    for (const { data_source, glyph } of model.renderers) {
+      if (!data_source) continue;
+      const normal = data_source.name === "spectrogram_peaks";
+      if (
+        !normal &&
+        data_source.name !== "spectrogram_selected" &&
+        data_source.name !== "spectrogram_active"
+      )
+        continue;
+      const { mass, intensity } = data_source.data;
+      for (let i = 0; i < mass.length; i++) {
+        const y = frame.y_scale.compute(intensity[i]);
+        const height = base - y;
+        if (!(height > 0) || (normal && height >= 10)) continue;
+        const key = mass[i] + ":" + intensity[i];
+        stale.delete(key);
+        let marker = this.markers.get(key);
+        if (!marker) {
+          marker = document.createElement("div");
+          marker.className = "peak-marker";
+          marker.style.cssText =
+            "position:absolute;pointer-events:none;width:5px;height:5px;box-sizing:border-box;border:1px solid currentColor;border-radius:50%;transform:translate(-50%,-50%)";
+          this.markers.set(key, marker);
+          canvas_view.overlays_el.append(marker);
+        }
+        marker.style.left = frame.x_scale.compute(mass[i]) + "px";
+        marker.style.top = y + "px";
+        marker.style.color = glyph.line_color.value;
+        marker.style.backgroundColor = normal ? "white" : "currentColor";
+      }
+    }
+    for (const key of stale) {
+      this.markers.get(key)!.remove();
+      this.markers.delete(key);
+    }
+  }
+
   private hit({ sx, sy }: Point) {
     const { x_scale, y_scale } = this.views!.roots[0].frame;
     const { mass, intensity, cluster_id } = this.source("peaks").data;
+    const base = y_scale.compute(0);
     let distance = 9;
     const ids: number[] = [];
     for (let i = 0; i < mass.length; i++) {
@@ -245,8 +301,8 @@ class ApiSpectrogram extends LitElement {
       const dx = Math.abs(x_scale.compute(mass[i]) - sx);
       if (
         dx > distance ||
-        sy < y_scale.compute(intensity[i]) - 8 ||
-        sy > y_scale.compute(0) + 8
+        sy < Math.min(y_scale.compute(intensity[i]) - 8, base - 10) ||
+        sy > base + 8
       )
         continue;
       if (dx < distance) ids.length = 0;
@@ -291,6 +347,7 @@ class ApiSpectrogram extends LitElement {
       if (changed.has("selectedCluster"))
         this.highlight("selected", this.selectedCluster);
     }
+    this.drawMarkers();
   }
 
   private refresh() {

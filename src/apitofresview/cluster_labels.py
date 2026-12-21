@@ -25,35 +25,38 @@ def structure_labels(connection, ids=None):
         + (" where n.cluster_id = any(?)" if ids is not None else ""),
         [list(ids)] if ids is not None else [],
     ).fetchall()
-    result = {}
-    for cluster, text, name, parts in rows:
-        static_pills = []
-        label_pills = []
-        for part in json.loads(parts):
-            charge = int(part["charge"])
-            magnitude = str(abs(charge)) if abs(charge) > 1 else ""
-            sign = "+" if charge > 0 else "-" if charge < 0 else ""
-            formula = part["formula"].translate(
-                str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
-            )
-            formula += (magnitude + sign).translate(
-                str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
-            )
-            attributes = (
-                f'charge="{charge}" count="{int(part["count"])}" '
-                f'common-name="{escape(part.get("common_name") or "")}"'
-            )
-            for mode, pills in (("static", static_pills), ("label", label_pills)):
-                pills.append(
-                    f'<molecule-pill mode="{mode}" {attributes}>{escape(formula)}</molecule-pill>'
-                )
-        group = (
-            f'aria-label="{escape(text)}" '
-            'style="display:inline-flex;align-items:baseline;gap:2px;white-space:nowrap"'
+    return {
+        cluster: constituent_label(text, name, json.loads(parts))
+        for cluster, text, name, parts in rows
+    }
+
+
+def constituent_label(text, name, parts):
+    """Format the same constituent pills for database and in-memory clusters."""
+    static_pills = []
+    label_pills = []
+    for part in parts:
+        charge = int(part["charge"])
+        magnitude = str(abs(charge)) if abs(charge) > 1 else ""
+        sign = "+" if charge > 0 else "-" if charge < 0 else ""
+        formula = part["formula"].translate(str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉"))
+        formula += (magnitude + sign).translate(
+            str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
         )
-        result[cluster] = ClusterLabel(
-            text,
-            f'<span role="img" title="{escape(name)}" {group}>{"".join(static_pills)}</span>',
-            f'<span role="group" {group}>{"".join(label_pills)}</span>',
+        attributes = (
+            f'charge="{charge}" count="{int(part["count"])}" '
+            f'common-name="{escape(part.get("common_name") or "")}"'
         )
-    return result
+        for mode, pills in (("static", static_pills), ("label", label_pills)):
+            pills.append(
+                f'<molecule-pill mode="{mode}" {attributes}>{escape(formula)}</molecule-pill>'
+            )
+    group = (
+        f'aria-label="{escape(text)}" '
+        'style="display:inline-flex;align-items:baseline;gap:2px;white-space:nowrap"'
+    )
+    return ClusterLabel(
+        text,
+        f'<span role="img" title="{escape(name)}" {group}>{"".join(static_pills)}</span>',
+        f'<span role="group" {group}>{"".join(label_pills)}</span>',
+    )

@@ -108,12 +108,17 @@ def build_spectrogram(df, *, labels=True, structures=None, scale=None, max_mass=
     """Build a standalone figure from product_id, atomic_mass and intensity columns.
 
     Pass scale="sum" for relative intensities, or leave values unchanged for
-    hypothetical peaks. Use max_mass for a shared range in unlabelled previews.
+    hypothetical peaks. Labels can be "always" (True), "never" (False), or
+    "hover" for responsive standalone plots with transient labels.
     """
     from bokeh.models import ColumnDataSource, Range1d
     from bokeh.plotting import figure
     from workingtitle.bokeh.workspace import prepare_toolbar
 
+    if isinstance(labels, bool):
+        labels = "always" if labels else "never"
+    if labels not in ("always", "hover", "never"):
+        raise ValueError(f"Unknown label mode: {labels}")
     if scale not in (None, "sum"):
         raise ValueError(f"Unknown spectrogram scale: {scale}")
     if scale == "sum" and (total := df.intensity.sum()) > 0:
@@ -123,7 +128,7 @@ def build_spectrogram(df, *, labels=True, structures=None, scale=None, max_mass=
     plot = figure(
         width=600,
         height=300,
-        sizing_mode="fixed" if labels else "stretch_width",
+        sizing_mode="fixed" if labels == "always" else "stretch_width",
         x_range=Range1d(0, right),
         y_range=Range1d(0, top),
         outline_line_color=None,
@@ -156,8 +161,19 @@ def build_spectrogram(df, *, labels=True, structures=None, scale=None, max_mass=
             line_width=2,
             line_color=color,
         )
-    if labels:
+    if labels == "always":
         bokeh_labels(plot, df, structures, peak_source=peaks)
+    elif labels == "hover":
+        # Keep the trusted static labels separate from replaceable peak data.
+        peaks.tags = [
+            "hover",
+            [[int(i), label.html] for i, label in (structures or {}).items()],
+        ]
+        peaks.data["text"] = (
+            df.get("product_label", df.get("product_name", df.product_id))
+            .astype(str)
+            .tolist()
+        )
     return plot
 
 

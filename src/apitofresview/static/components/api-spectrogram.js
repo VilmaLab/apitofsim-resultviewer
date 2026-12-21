@@ -683,15 +683,14 @@
       const y3 = frame.y_scale.compute(intensity[0]);
       const width = tip.offsetWidth, height = tip.offsetHeight;
       const left = Math.max(0, -box.left), top = Math.max(0, -box.top);
-      const right = Math.min(box.width, innerWidth - box.left);
+      const right = Math.min(frame.bbox.right, innerWidth - box.left);
       const bottom = Math.min(box.height, innerHeight - box.top);
-      tip.style.left = Math.max(left + 4, Math.min(x2 - width / 2, right - width - 4)) + "px";
+      const above = y3 - height - 8 >= top;
+      const preferredX = above ? x2 - width / 2 : x2 + width + 12 <= right ? x2 + 8 : x2 - width - 8;
+      tip.style.left = Math.max(left + 4, Math.min(preferredX, right - width - 4)) + "px";
       tip.style.top = Math.max(
         top + 4,
-        Math.min(
-          y3 - height - 8 >= top ? y3 - height - 8 : y3 + 8,
-          bottom - height - 4
-        )
+        Math.min(above ? y3 - height - 8 : y3 + 8, bottom - height - 4)
       ) + "px";
     }
     showLabel(index) {

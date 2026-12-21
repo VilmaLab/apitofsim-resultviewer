@@ -560,7 +560,11 @@
     generation = 0;
     tooltip;
     labels = /* @__PURE__ */ new Map();
-    resize = new ResizeObserver(() => this.positionLabel());
+    markers = /* @__PURE__ */ new Map();
+    resize = new ResizeObserver(() => {
+      this.positionLabel();
+      this.drawMarkers();
+    });
     touch = false;
     render() {
       return b2`<div
@@ -588,6 +592,7 @@
       ++this.generation;
       cancelAnimationFrame(this.frame);
       this.resize.disconnect();
+      this.markers.clear();
       this.tooltip?.remove();
       this.tooltip = void 0;
       document.removeEventListener("pointerdown", this.clearTouch, true);
@@ -619,15 +624,17 @@
         tip.style.cssText = "position:absolute;pointer-events:none;z-index:2;max-width:calc(100% - 8px);width:max-content;box-sizing:border-box;overflow-wrap:anywhere;padding:4px;background:white;border:1px solid #d1d5db;border-radius:6px;color:black;font:10pt sans-serif";
         canvas_view.overlays_el.append(tip);
         this.tooltip = tip;
-        this.resize.observe(canvas_view.overlays_el);
         this.resize.observe(tip);
         canvas_view.events_el.addEventListener("pointerdown", (e4) => {
           this.touch = e4.pointerType === "touch";
         });
       }
-      if (this.tooltip || this.hasAttribute("linked"))
+      if (this.tooltip || this.hasAttribute("linked")) {
+        this.resize.observe(canvas_view.overlays_el);
         this.bindPeaks(views.roots[0]);
+      }
       this.refresh();
+      this.drawMarkers();
       this.dispatchEvent(new Event("spectrogram-ready"));
     }
     bindPeaks({ model, canvas_view }) {
@@ -715,15 +722,52 @@
         "spectrogram_" + name
       );
     }
+    drawMarkers() {
+      if (!this.views || !this.hasAttribute("linked")) return;
+      const { frame, canvas_view, model } = this.views.roots[0];
+      const base = frame.y_scale.compute(0);
+      const stale = new Set(this.markers.keys());
+      for (const { data_source, glyph } of model.renderers) {
+        if (!data_source) continue;
+        const normal = data_source.name === "spectrogram_peaks";
+        if (!normal && data_source.name !== "spectrogram_selected" && data_source.name !== "spectrogram_active")
+          continue;
+        const { mass, intensity } = data_source.data;
+        for (let i5 = 0; i5 < mass.length; i5++) {
+          const y3 = frame.y_scale.compute(intensity[i5]);
+          const height = base - y3;
+          if (!(height > 0) || normal && height >= 10) continue;
+          const key = mass[i5] + ":" + intensity[i5];
+          stale.delete(key);
+          let marker = this.markers.get(key);
+          if (!marker) {
+            marker = document.createElement("div");
+            marker.className = "peak-marker";
+            marker.style.cssText = "position:absolute;pointer-events:none;width:5px;height:5px;box-sizing:border-box;border:1px solid currentColor;border-radius:50%;transform:translate(-50%,-50%)";
+            this.markers.set(key, marker);
+            canvas_view.overlays_el.append(marker);
+          }
+          marker.style.left = frame.x_scale.compute(mass[i5]) + "px";
+          marker.style.top = y3 + "px";
+          marker.style.color = glyph.line_color.value;
+          marker.style.backgroundColor = normal ? "white" : "currentColor";
+        }
+      }
+      for (const key of stale) {
+        this.markers.get(key).remove();
+        this.markers.delete(key);
+      }
+    }
     hit({ sx, sy }) {
       const { x_scale, y_scale } = this.views.roots[0].frame;
       const { mass, intensity, cluster_id } = this.source("peaks").data;
+      const base = y_scale.compute(0);
       let distance = 9;
       const ids = [];
       for (let i5 = 0; i5 < mass.length; i5++) {
         if (!(intensity[i5] > 0)) continue;
         const dx = Math.abs(x_scale.compute(mass[i5]) - sx);
-        if (dx > distance || sy < y_scale.compute(intensity[i5]) - 8 || sy > y_scale.compute(0) + 8)
+        if (dx > distance || sy < Math.min(y_scale.compute(intensity[i5]) - 8, base - 10) || sy > base + 8)
           continue;
         if (dx < distance) ids.length = 0;
         distance = dx;
@@ -761,6 +805,7 @@
         if (changed.has("selectedCluster"))
           this.highlight("selected", this.selectedCluster);
       }
+      this.drawMarkers();
     }
     refresh() {
       if (this.peaks) {

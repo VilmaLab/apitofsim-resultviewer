@@ -265,6 +265,7 @@ def test_standalone_linked_selection(page, live_server):
     page.mouse.move(*point)
     page.mouse.click(*point)
     assert plot.evaluate("el => el.activeCluster == null && el.selectedCluster == null")
+    expect(plot.locator(".peak-marker")).to_have_count(0)
     # Mount the same figure as an explicitly linked embed.
     plot.evaluate("""el => {
         const linked = el.cloneNode(true);
@@ -415,6 +416,9 @@ def test_hover_labels(browser, touch):
         page.touchscreen.tap(x, y)
     else:
         page.mouse.move(x, y)
+    marker = plot.locator(".peak-marker")
+    expect(marker).to_have_count(1)
+    expect(marker).to_have_css("background-color", "rgb(234, 88, 12)")
     expect(tip.locator("molecule-pill")).to_have_text("H₂O")
     expect(tip).to_be_visible()
     assert tip.bounding_box()["y"] >= plot.bounding_box()["y"]
@@ -433,6 +437,30 @@ def test_hover_labels(browser, touch):
     )
     assert plot.evaluate("el => el.scrollWidth <= el.clientWidth")
     assert page.evaluate("Bokeh.index.roots[0].model.x_range.end") == 120
+    if not touch:
+        # The hit area extends above the marker even for a subpixel peak.
+        plot.evaluate("""el => {
+            el.activeCluster = null;
+            el.peaks = [{clusterId: 9, mass: 20, intensity: 0.001},
+                        {clusterId: 10, mass: 60, intensity: 0}];
+        }""")
+        expect(marker).to_have_count(1)
+        expect(marker).to_have_css("border-color", "rgb(0, 0, 0)")
+        expect(marker).to_have_css("background-color", "rgb(255, 255, 255)")
+        bounds = marker.bounding_box()
+        assert bounds["width"] == bounds["height"] == 5
+        baseline = page.evaluate("""() => {
+            const view = Bokeh.index.roots[0];
+            return view.canvas_view.el.getBoundingClientRect().top + view.frame.y_scale.compute(0);
+        }""")
+        assert bounds["y"] + 2.5 == pytest.approx(baseline, abs=0.5)
+        page.mouse.move(x, baseline - 9)
+        expect(marker).to_have_css("background-color", "rgb(234, 88, 12)")
+        page.mouse.click(x, baseline - 9)
+        expect(plot).to_have_js_property("selectedCluster", 9)
+        page.mouse.move(0, 0)
+        expect(marker).to_have_css("background-color", "rgb(29, 78, 216)")
     plot.evaluate("el => el.peaks = []")
+    expect(plot.locator(".peak-marker")).to_have_count(0)
     expect(tip).to_be_hidden()
     page.close()

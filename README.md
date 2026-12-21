@@ -190,7 +190,9 @@ preview, use unit intensities and a fixed mass range.
 Choose `labels="always"` (default, also `True`) for permanent labels,
 `"never"` (also `False`) for no labels, or `"hover"` to show a floating label
 on hover, linked highlighting or touch. The latter two modes stretch to the
-available width. For hover labels, pass a `structures` mapping of cluster IDs
+available width. Pass `marker_toggle=True` on linked plots to add a toolbar
+button for hiding and restoring peak markers. Markers start enabled.
+For hover labels, pass a `structures` mapping of cluster IDs
 to ClusterLabel objects for all potential variants. These pills survive peak
 replacement and fall back to plain text for unknown IDs.
 

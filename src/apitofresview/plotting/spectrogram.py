@@ -1,5 +1,6 @@
 """Spectrogram labels using apitofsim's right-to-left placement strategy."""
 
+from base64 import b64encode
 from importlib.resources import files
 from math import pi
 
@@ -104,14 +105,16 @@ def bokeh_labels(figure, df, structures=None, *, peak_source=None):
         figure.js_on_change(name, callback)
 
 
-def build_spectrogram(df, *, labels=True, structures=None, scale=None, max_mass=None):
+def build_spectrogram(
+    df, *, labels=True, structures=None, scale=None, max_mass=None, marker_toggle=False
+):
     """Build a standalone figure from product_id, atomic_mass and intensity columns.
 
     Pass scale="sum" for relative intensities, or leave values unchanged for
     hypothetical peaks. Labels can be "always" (True), "never" (False), or
     "hover" for responsive standalone plots with transient labels.
     """
-    from bokeh.models import ColumnDataSource, Range1d
+    from bokeh.models import ColumnDataSource, CustomAction, Range1d, SaveTool
     from bokeh.plotting import figure
     from workingtitle.bokeh.workspace import prepare_toolbar
 
@@ -134,9 +137,21 @@ def build_spectrogram(df, *, labels=True, structures=None, scale=None, max_mass=
         outline_line_color=None,
         x_axis_label="m/z",
         y_axis_label="Intensity",
-        tools="save",
+        tools=[],
     )
     prepare_toolbar(plot)
+    if marker_toggle:
+        icon = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#64696e"><path d="M8 6v9"/><circle cx="8" cy="4" r="2"/></svg>'
+        plot.add_tools(
+            CustomAction(
+                name="spectrogram_markers",
+                description="Toggle markers for small peaks",
+                icon="data:image/svg+xml;base64," + b64encode(icon).decode(),
+                active=True,
+                active_callback="auto",
+            )
+        )
+    plot.add_tools(SaveTool())
     peaks = ColumnDataSource(
         dict(
             cluster_id=df.product_id.tolist(),

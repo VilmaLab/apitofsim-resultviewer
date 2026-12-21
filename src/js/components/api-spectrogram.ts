@@ -19,6 +19,9 @@ interface PlotView {
   canvas_view: { events_el: HTMLElement; overlays_el: HTMLElement };
   frame: { x_scale: Scale; y_scale: Scale; bbox: { right: number } };
   model: {
+    toolbar: {
+      tools: { name: string; active: boolean; callback?: () => void }[];
+    };
     renderers: {
       data_source?: { name: string; data: Columns };
       glyph: { line_color: { value: string } };
@@ -59,6 +62,7 @@ class ApiSpectrogram extends LitElement {
   private generation = 0;
   private tooltip?: HTMLDivElement;
   private labels = new Map<number, string>();
+  private markersVisible = true;
   private markers = new Map<string, HTMLDivElement>();
   private resize = new ResizeObserver(() => {
     this.positionLabel();
@@ -146,6 +150,17 @@ class ApiSpectrogram extends LitElement {
   }
 
   private bindPeaks({ model, canvas_view }: PlotView) {
+    const toggle = model.toolbar.tools.find(
+      (tool) => tool.name === "spectrogram_markers",
+    );
+    this.markersVisible = toggle?.active ?? true;
+    if (toggle) {
+      // Bokeh flips the active state after executing the action.
+      toggle.callback = () => {
+        this.markersVisible = !toggle.active;
+        this.drawMarkers();
+      };
+    }
     const existing = model.js_event_callbacks;
     const callbacks = new Map(
       existing instanceof Map ? existing : Object.entries(existing),
@@ -249,6 +264,11 @@ class ApiSpectrogram extends LitElement {
 
   private drawMarkers() {
     if (!this.views || !this.hasAttribute("linked")) return;
+    if (!this.markersVisible) {
+      for (const marker of this.markers.values()) marker.remove();
+      this.markers.clear();
+      return;
+    }
     const { frame, canvas_view, model } = this.views.roots[0];
     const base = frame.y_scale.compute(0);
     const stale = new Set(this.markers.keys());

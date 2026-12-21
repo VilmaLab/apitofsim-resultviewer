@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from bokeh.document import Document
 from bokeh.embed import file_html
-from bokeh.models import GlyphRenderer, Text
+from bokeh.models import GlyphRenderer, Segment, Text
 from bokeh.resources import INLINE
 from playwright.sync_api import expect
 
@@ -44,6 +44,16 @@ def test_peak_labels(backend, labels):
         names = [text.get_text() for text in figure.axes[0].texts]
     else:
         plot = build_spectrogram(df, labels=labels, scale="sum")
+        # Hover is drawn last so it stays visible over the selected peak.
+        assert [
+            (item.data_source.name, item.glyph.line_width, item.glyph.line_color)
+            for item in plot.renderers
+            if isinstance(item, GlyphRenderer) and isinstance(item.glyph, Segment)
+        ] == [
+            ("spectrogram_peaks", 1, "black"),
+            ("spectrogram_selected", 2, "#1d4ed8"),
+            ("spectrogram_active", 2, "#ea580c"),
+        ]
         assert plot.outline_line_color is None
         assert not plot.above and not plot.right
         assert {type(tool).__name__ for tool in plot.tools} == {

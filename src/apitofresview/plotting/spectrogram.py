@@ -140,7 +140,9 @@ def build_spectrogram(df, *, labels=True, structures=None, scale=None, max_mass=
         ),
         name="spectrogram_peaks",
     )
-    plot.segment("mass", 0, "mass", "intensity", source=peaks, line_width=2)
+    plot.segment(
+        "mass", 0, "mass", "intensity", source=peaks, line_width=1, line_color="black"
+    )
     for name, color in (("selected", "#1d4ed8"), ("active", "#ea580c")):
         overlay = ColumnDataSource(
             dict(mass=[], intensity=[]), name=f"spectrogram_{name}"
@@ -151,7 +153,7 @@ def build_spectrogram(df, *, labels=True, structures=None, scale=None, max_mass=
             "mass",
             "intensity",
             source=overlay,
-            line_width=4,
+            line_width=2,
             line_color=color,
         )
     if labels:

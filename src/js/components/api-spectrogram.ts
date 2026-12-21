@@ -16,6 +16,7 @@ type Columns = {
   text?: string[];
 };
 interface PlotView {
+  canvas_view: { events_el: HTMLElement };
   frame: { x_scale: Scale; y_scale: Scale };
   model: {
     document: {
@@ -99,7 +100,7 @@ class ApiSpectrogram extends LitElement {
       return;
     }
     this.views = views;
-    const { model } = views.roots[0];
+    const { model, canvas_view } = views.roots[0];
     const existing = model.js_event_callbacks;
     const callbacks = new Map(
       existing instanceof Map ? existing : Object.entries(existing),
@@ -107,12 +108,17 @@ class ApiSpectrogram extends LitElement {
     callbacks.set("mousemove", [
       (point: Point) => {
         cancelAnimationFrame(this.frame);
-        this.frame = requestAnimationFrame(() => this.hover(this.hit(point)));
+        this.frame = requestAnimationFrame(() => {
+          const ids = this.hit(point);
+          canvas_view.events_el.style.cursor = ids.length ? "pointer" : "";
+          this.hover(ids);
+        });
       },
     ]);
     callbacks.set("mouseleave", [
       () => {
         cancelAnimationFrame(this.frame);
+        canvas_view.events_el.style.cursor = "";
         this.hover([]);
       },
     ]);

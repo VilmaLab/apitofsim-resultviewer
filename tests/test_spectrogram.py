@@ -272,10 +272,14 @@ def test_standalone_linked_selection(page, live_server):
     }""")
     page.mouse.move(x, y)
     page.wait_for_function("source('active').data.mass[0] === 40", timeout=3000)
+    cursor = "getComputedStyle(figure.canvas_view.events_el).cursor"
+    assert page.evaluate(cursor) == "pointer"
     page.mouse.click(x, y)
     page.wait_for_function("source('selected').data.mass[0] === 40", timeout=3000)
-    page.mouse.move(0, 0)
+    page.mouse.move(x + 25, y)
     page.wait_for_function("source('active').data.mass.length === 0", timeout=3000)
+    assert page.evaluate(cursor) != "pointer"
+    page.mouse.move(0, 0)
     assert page.evaluate("events") == [
         ["cluster-hover", 2],
         ["cluster-select", 2],

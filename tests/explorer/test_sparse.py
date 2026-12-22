@@ -247,7 +247,7 @@ def test_sparse_session_loads_complete_details_once(monkeypatch):
     doc = Document()
     session.build_document(None, doc, 1, 1)
     assert not loads
-    assert doc.select_one({"name": "event:collision"}).disabled
+    assert not doc.select_one({"name": "event:collision"}).disabled
     source = next(
         r.data_source
         for r in doc.select_one({"name": "events"}).renderers
@@ -304,7 +304,7 @@ def test_sparse_pager_loads_collisions_within_budget(monkeypatch):
     session.build_document(None, doc, 1, 1)
     assert not loads
     collision = doc.select_one({"name": "event:collision"})
-    assert collision.disabled
+    assert doc.select_one({"name": "warning:collision"}).visible
     pager = next(
         w
         for w in doc.select({"type": CheckboxGroup})
@@ -331,7 +331,7 @@ def test_sparse_pager_loads_collisions_within_budget(monkeypatch):
     slider.value = (1, 1)
     assert loads == [(1, 2), (3,), (1,)]
     pager.active = []
-    assert collision.disabled
+    assert doc.select_one({"name": "warning:collision"}).visible
 
 
 def test_cohort_history_cache_preserves_order_and_numbering():

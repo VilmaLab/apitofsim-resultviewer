@@ -351,7 +351,7 @@ def build_document(
             text="⚠",
             width=20,
             margin=0,
-            styles={"color": "#b45309", "font-size": "16px"},
+            styles={"color": "#b45309", "font-size": "16px", "cursor": "pointer"},
         )
         for kind in COLLISION_GROUPS
     }

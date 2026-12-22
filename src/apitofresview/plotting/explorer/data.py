@@ -185,12 +185,14 @@ class EnergyHistograms:
         return result
 
 
-def energy_histograms(db, experiment, cluster):
+def energy_histograms(db, experiment, cluster, *, tree=False):
     """Bin the full recording, retaining only occupied bins per realization."""
+    keys = "result_id, particle_index, " if tree else ""
+    kinds = "'init', 'postcollision'" + (", 'postfragmentation'" if tree else "")
     samples = (
         db.events_query(run_id=experiment, parent=cluster)
-        .filter("event_type in ('init', 'postcollision')")
-        .select("realization_id, rot_energy + vibrational_energy as energy")
+        .filter(f"event_type in ({kinds})")
+        .select(keys + "realization_id, rot_energy + vibrational_energy as energy")
         .filter("isfinite(energy)")
     )
     lo, hi, n = samples.aggregate("min(energy), max(energy), count(*)").fetchone()
@@ -208,14 +210,25 @@ def energy_histograms(db, experiment, cluster):
     # Include the maximum in the last bin, as in numpy.histogram.
     counts = (
         samples.select(
-            f"realization_id, least({size - 1}, floor((energy - ({lo})) / {width}))::int as bin"
+            f"{keys}realization_id, least({size - 1}, floor((energy - ({lo})) / {width}))::int as bin"
         )
-        .aggregate("realization_id, bin, count(*) as n")
+        .aggregate(keys + "realization_id, bin, count(*) as n")
         .pl()
     )
-    pooled = np.bincount(counts["bin"], weights=counts["n"], minlength=size) / (
-        n * width
-    )
+    if not tree:
+        return energy_density(counts, edges)
+    groups = counts.partition_by("result_id", "particle_index", as_dict=True)
+    pooled = counts.group_by("realization_id", "bin").agg(pl.col("n").sum())
+    return {None: energy_density(pooled, edges)} | {
+        key: energy_density(group, edges) for key, group in groups.items()
+    }
+
+
+def energy_density(counts, edges):
+    width = edges[1] - edges[0]
+    pooled = np.bincount(
+        counts["bin"], weights=counts["n"], minlength=len(edges) - 1
+    ) / (counts["n"].sum() * width)
     members = counts.with_columns(
         (pl.col("n") / pl.col("n").sum().over("realization_id") / width).alias(
             "density"

@@ -331,6 +331,7 @@ class RateViews:
                     if ids & curves.keys()
                 ],
             ]
+            previous = self.active_panels
             self.active_panels = {}
             children = []
             for key, ids in (self.groups if faceted else {None: selected}).items():
@@ -346,6 +347,9 @@ class RateViews:
                         self, self.energies.get(key), self.routes.get(key)
                     )
                 panel = self.active_panels[key] = self.panels[key]
+                # A remounted Bokeh legend needs fresh items to measure its new frame.
+                if key not in previous:
+                    panel.signature = None
                 children.extend(panel.build_rates(visible))
             ui.rate_plots.children = children + self.errors or [
                 message("No rate pathways to display.")

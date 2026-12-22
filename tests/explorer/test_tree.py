@@ -352,6 +352,14 @@ def test_browser_rate_history_selector(tree_database, tree_rates, monkeypatch, p
         facet.check()
         page.wait_for_function("""() => Bokeh.documents[0].get_model_by_name('rate_plots')
             .children.filter(p => p.name === 'pathway_rates' && p.inner_width > 0).length === 4""")
+        facet.uncheck()
+        page.wait_for_function("""() => {
+            const plots = Bokeh.documents[0].get_model_by_name('rate_plots').children
+            if (plots.length !== 1) return false
+            const legend = plots[0].center.find(m => m.name === 'rate_legend')
+            return Bokeh.index.find_one(legend)?.el.hasAttribute("data-fit")
+        }""")
+        facet.check()
         page.get_by_role("button", name="5/5 pathways selected").click()
         dialog = page.get_by_role("dialog", name="Pathways")
         shared = (

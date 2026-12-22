@@ -426,6 +426,48 @@ def test_display_changes_preserve_the_plot_source_and_zoom(page, explorer_server
     }""")
 
 
+def test_crowded_rate_legend(monkeypatch, page, tmp_path):
+    from copy import copy
+    from .test_rates import RateDatabase, rate_frames
+
+    class ManyRates(RateDatabase):
+        def pathway_rate_curves(self, *args, **kwargs):
+            template = super().pathway_rate_curves(*args, **kwargs)[0]
+            curves = []
+            for pid in range(7, 23):
+                curve = copy(template)
+                curve.pathway_id = pid
+                curves.append(curve)
+            return curves
+
+    with serve_explorer(monkeypatch, rate_frames(), ManyRates()) as url:
+        page.set_viewport_size({"width": 900, "height": 900})
+        page.goto(url)
+        page.get_by_label("Fragmentation rate", exact=True).check()
+        legend = page.get_by_role("button", name="Pathway legend")
+        expect(legend).to_have_attribute("aria-expanded", "false")
+        small = legend.bounding_box()
+        legend.click()
+        expect(legend).to_have_attribute("aria-expanded", "true")
+        large = legend.bounding_box()
+        assert large["width"] > 2 * small["width"]
+        assert large["height"] > 2 * small["height"]
+        for axis, size in (("x", "width"), ("y", "height")):
+            assert abs(large[axis] + large[size] - small[axis] - small[size]) < 2
+        assert legend.evaluate("el => el.scrollHeight > el.clientHeight")
+        page.screenshot(path=str(tmp_path / "legend-expanded.png"))
+        legend.click()
+        expect(legend).to_have_attribute("aria-expanded", "false")
+        page.screenshot(path=str(tmp_path / "legend-preview.png"))
+        page.get_by_role("button", name="16/16 pathways selected").click()
+        page.get_by_role("button", name="Select observed").click()
+        page.get_by_role("button", name="OK", exact=True).click()
+        expect(legend).to_have_count(0)
+        expect(
+            page.get_by_role("button", name="1/16 pathways selected")
+        ).to_be_visible()
+
+
 @pytest.mark.parametrize("width", [640, 1280])
 def test_live_rate_selection_and_layout(monkeypatch, page, width, tmp_path):
     from .test_rates import RateDatabase, rate_frames
@@ -437,11 +479,8 @@ def test_live_rate_selection_and_layout(monkeypatch, page, width, tmp_path):
             "() => window.Bokeh?.documents[0]?.get_model_by_name('events')?.inner_width > 0"
         )
         page.get_by_label("Fragmentation rate", exact=True).check()
-        picker = page.locator("select").filter(
-            has=page.locator('option[value="Simulated"]')
-        )
-        expect(picker).to_have_value("Simulated")
-        picker.select_option("Custom")
+        picker = page.get_by_role("button", name="1/2 pathways selected")
+        picker.click()
         dialog = page.get_by_role("dialog", name="Pathways")
         boxes = dialog.get_by_role("checkbox")
         expect(boxes).to_have_count(2)
@@ -449,19 +488,26 @@ def test_live_rate_selection_and_layout(monkeypatch, page, width, tmp_path):
             dialog.get_by_role("button", name=f"Select {mode}").click()
             expect(dialog.locator("input:checked")).to_have_count(n)
         page.keyboard.press("Escape")
-        expect(picker).to_have_value("Simulated")
-        picker.select_option("Custom")
+        picker.click()
         boxes.last.check()
         dialog.get_by_role("button", name="OK").click()
-        indicator = page.get_by_role("button", name="2 of 2 pathways selected")
+        indicator = page.get_by_role("button", name="2/2 pathways selected")
         indicator.click()
         expect(boxes.last).to_be_checked()
+        assert dialog.locator("section label span").evaluate_all("""swatches => {
+            const plot = Bokeh.documents[0].get_model_by_name("pathway_rates")
+            const probe = document.createElement("span")
+            return swatches.length === 2 && swatches.every((el, i) => {
+                probe.style.borderColor = plot.renderers[i].glyph.line_color.value
+                return el.style.borderColor === probe.style.borderColor
+            })
+        }""")
         dialog.get_by_role("button", name="Cancel").click()
         indicator.click()
         dialog.get_by_role("button", name="Select none").click()
         dialog.get_by_role("button", name="OK").click()
         expect(page.get_by_text("No rate pathways to display.")).to_be_visible()
-        page.get_by_role("button", name="0 of 2 pathways selected").click()
+        page.get_by_role("button", name="0/2 pathways selected").click()
         expect(dialog.locator("input:checked")).to_have_count(0)
         dialog.get_by_role("button", name="Select all").click()
         dialog.get_by_role("button", name="OK").click()
@@ -469,6 +515,15 @@ def test_live_rate_selection_and_layout(monkeypatch, page, width, tmp_path):
         page.wait_for_function(
             "() => Bokeh.documents[0].get_model_by_name('pathway_rates')?.renderers.length === 2"
         )
+        page.wait_for_function("""() => {
+            const doc = Bokeh.documents[0]
+            const legend = doc.get_model_by_name("rate_legend")
+            const frame = Bokeh.index.find_one(doc.get_model_by_name("pathway_rates")).frame.bbox
+            const box = Bokeh.index.find_one(legend)?.bbox
+            return Bokeh.index.find_one(legend)?.el.dataset.fit === "true" && legend.items.length === 2 && box?.width > 0 &&
+                Math.abs(frame.right - box.right - legend.margin) < 2 &&
+                Math.abs(frame.bottom - box.bottom - legend.margin) < 2
+        }""")
         initial = page.evaluate("""() => {
             const plot = Bokeh.documents[0].get_model_by_name('events');
             plot.x_range.start = 1; plot.x_range.end = 2;

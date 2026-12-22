@@ -67,7 +67,6 @@ class Controls:
     detail_selection: ColumnDataSource
     summarise_motion: CheckboxGroup
     summarise_energy: CheckboxGroup
-    rate_pathways: Select
     rate_count: Button
     show_rates: CheckboxGroup
     log_rates: CheckboxGroup
@@ -277,14 +276,6 @@ def create_controls(
     summarise_energy = checkbox("Summarise energy", True)
     summarise_energy.visible = False
     show_rates = checkbox("Fragmentation rate")
-    rate_pathways = Select(
-        title="Pathways",
-        options=["Observed", "Simulated", "All", "Custom"],
-        value="Simulated",
-        name="rate_pathways",
-        sizing_mode="stretch_width",
-        visible=False,
-    )
     rate_count = Button(
         name="rate_count",
         visible=False,
@@ -294,11 +285,6 @@ def create_controls(
             InlineStyleSheet(css=".bk-btn { white-space: normal; font-size: 9pt; }")
         ],
     )
-    edit = CustomJS(
-        args=dict(picker=rate_pathways, count=rate_count), code=PATHWAY_DIALOG
-    )
-    rate_pathways.js_on_change("value", edit)
-    rate_count.js_on_click(edit)
     log_rates = checkbox("Logarithmic rates", True)
     log_rates.name = "log_rates"
     show_readoffs = checkbox("Show readoff values", True)
@@ -308,6 +294,9 @@ def create_controls(
         Div(), sizing_mode="stretch_width", name="rate_plots", visible=False
     )
     detail_bridge = Div(text="", visible=False)
+    rate_count.js_on_click(
+        CustomJS(args=dict(count=rate_count, bridge=detail_bridge), code=PATHWAY_DIALOG)
+    )
     fullscreen_state = Div(text="normal", visible=False)
     frame = column(
         sizing_mode="stretch_width", spacing=4, css_classes=["explorer-bokeh-frame"]
@@ -368,7 +357,7 @@ def create_controls(
         ),
         group(
             "Rates",
-            column(log_rates, show_readoffs, rate_pathways, rate_count, spacing=4),
+            column(log_rates, show_readoffs, rate_count, spacing=4),
             name="sidebar_rates",
         ),
         spacing=4,
@@ -578,7 +567,6 @@ def create_controls(
         detail_selection=detail_selection,
         summarise_motion=summarise_motion,
         summarise_energy=summarise_energy,
-        rate_pathways=rate_pathways,
         rate_count=rate_count,
         show_rates=show_rates,
         log_rates=log_rates,
@@ -647,8 +635,7 @@ def label_facets(doc, widget, labels, display):
 
 
 PATHWAY_DIALOG = """
-if (picker.value !== "Custom") return
-const [cluster, previous, rows] = count.tags
+const [cluster, rows] = count.tags
 const dialog = document.createElement("dialog")
 dialog.setAttribute("aria-label", "Pathways")
 dialog.style.cssText = "box-sizing:border-box; margin:auto; max-width:92vw; border:1px solid #cbd5e1; border-radius:8px; padding:16px; color:#1e293b; font:14px system-ui"
@@ -667,7 +654,10 @@ const boxes = rows.map(row => {
     const box = document.createElement("input")
     box.type = "checkbox"
     box.checked = row.selected
-    label.append(box, row.name)
+    const swatch = document.createElement("span")
+    swatch.style.cssText = "flex:0 0 22px; border-top:3px solid"
+    swatch.style.borderColor = row.color
+    label.append(box, swatch, row.name)
     dialog.querySelector("section").append(label)
     return box
 })
@@ -682,10 +672,9 @@ for (const button of dialog.querySelectorAll("button"))
     button.style.cssText = "cursor:pointer; padding:5px 9px; border:1px solid #94a3b8; border-radius:4px; background:#f1f5f9; color:#1e293b"
 dialog.onclose = () => {
     dialog.remove()
-    if (cluster !== count.tags[0]) return
-    if (dialog.returnValue === "ok")
-        picker.tags = [cluster, rows.filter((_,i) => boxes[i].checked).map(row => row.id)]
-    else picker.value = previous
+    if (cluster !== count.tags[0] || dialog.returnValue !== "ok") return
+    const ids = rows.filter((_,i) => boxes[i].checked).map(row => row.id)
+    bridge.text = JSON.stringify(["pathways", [cluster, ids]])
 }
 const host = document.fullscreenElement ?? document.body
 host.append(dialog)

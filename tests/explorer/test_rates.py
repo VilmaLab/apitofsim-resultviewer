@@ -1,5 +1,6 @@
 """Rate views use cached curves and share the Explorer's event selection."""
 
+import json
 from types import SimpleNamespace
 
 import numpy as np
@@ -75,6 +76,10 @@ def check(doc, label):
     return next(w for w in doc.select({"type": CheckboxGroup}) if w.labels == [label])
 
 
+def select_pathways(doc, *ids, cluster=1):
+    doc.roots[0].children[1].text = json.dumps(["pathways", [cluster, ids]])
+
+
 def select(doc, id):
     plot = doc.select_one({"name": "events"})
     source = next(
@@ -135,7 +140,7 @@ def test_rate_selection_modes_and_layout(rate_doc):
         chart.renderers[0].data_source.data["x"], np.array([2, 3, 4]) * 1e-20
     )
     color = chart.renderers[0].glyph.line_color
-    doc.get_model_by_name("rate_pathways").value = "All"
+    select_pathways(doc, 7, 8)
     chart = doc.select_one({"name": "pathway_rates"})
     assert chart.renderers[0].glyph.line_color == color
     assert sorted(m.location for m in chart.select({"type": Span})) == pytest.approx(
@@ -298,16 +303,14 @@ def test_rates_before_selection_and_custom(rate_doc):
     )
     assert views.child.children[-1] is show
     show.active = [0]
-    picker = doc.get_model_by_name("rate_pathways")
     count = doc.get_model_by_name("rate_count")
-    assert picker.value == "Simulated"
+    assert count.visible and count.label == "1/2 pathways selected"
     chart = doc.get_model_by_name("pathway_rates")
     assert not chart.select_one({"type": Span}).visible
     assert len(chart.renderers) == 1
     chart.x_range.start = 1e-20
-    picker.value = "Custom"
-    picker.tags = [1, [7, 8]]
-    assert count.visible and count.label == "2 of 2 pathways selected"
+    select_pathways(doc, 7, 8)
+    assert count.visible and count.label == "2/2 pathways selected"
     assert doc.get_model_by_name("pathway_rates") is chart
     assert chart.x_range.start == 1e-20
     assert len(chart.renderers) == 2
@@ -316,11 +319,12 @@ def test_rates_before_selection_and_custom(rate_doc):
     show.active = []
     show.active = [0]
     assert count.visible and len(chart.renderers) == 2
-    picker.tags = [1, []]
-    assert count.label == "0 of 2 pathways selected"
+    select_pathways(doc)
+    assert count.label == "0/2 pathways selected"
     assert doc.get_model_by_name("pathway_rates") is None
-    picker.value = "Observed"
-    assert not count.visible and len(chart.renderers) == 1
+    select_pathways(doc, 7)
+    assert count.visible and len(chart.renderers) == 1
+    assert len(chart.legend[0].items) == 1
     assert len(db.reads) == 1
 
 
@@ -372,7 +376,7 @@ def test_zero_and_missing_curves(rate_doc, monkeypatch):
     select(doc, 1)
     check(doc, "Fragmentation rate").active = [0]
     assert any("No positive rates" in d.text for d in doc.select({"type": Div}))
-    doc.get_model_by_name("rate_pathways").value = "All"
+    select_pathways(doc, 7, 8)
     assert any(
         "Rate curve unavailable: Parent → C + D" in d.text
         for d in doc.select({"type": Div})
@@ -391,7 +395,7 @@ def test_shared_log_rates_use_largest_curve_minimum(rate_doc, monkeypatch):
     curves[1].histogram.y = np.array([0.0, 10.0, 200.0])
     monkeypatch.setattr(db, "pathway_rate_curves", lambda *args, **kwargs: curves)
     select(doc, 1)
-    doc.get_model_by_name("rate_pathways").value = "All"
+    select_pathways(doc, 7, 8)
     check(doc, "Fragmentation rate").active = [0]
     chart = doc.select_one({"name": "pathway_rates"})
     assert chart.y_range.start == pytest.approx(10 / 1.2)
@@ -405,7 +409,7 @@ def test_fragmentation_readouts_thresholds_and_coincident_values(rate_doc, monke
     curves = db.pathway_rate_curves(1, 1, result_id=10, all_pathways=True)
     monkeypatch.setattr(db, "pathway_rate_curves", lambda *args, **kwargs: curves)
     select(doc, 1)
-    doc.get_model_by_name("rate_pathways").value = "All"
+    select_pathways(doc, 7, 8)
     check(doc, "Fragmentation rate").active = [0]
     labels = list(doc.select({"name": "fragmentation_readout"}))
     assert sum(label.visible for label in labels) == 1
@@ -445,7 +449,7 @@ def test_collision_before_after_selection_keeps_spatial_highlight(monkeypatch):
     build_document(RateDatabase(), doc, 1, 1)
     check(doc, "Gas collision rate").active = [0]
     select(doc, 1)
-    doc.get_model_by_name("rate_pathways").value = "All"
+    select_pathways(doc, 7, 8)
     check(doc, "Fragmentation rate").active = [0]
     main = doc.select_one({"name": "events"})
     highlight = next(

@@ -322,7 +322,7 @@ def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch)
 
     from apitofresview.plotting.explorer import rates
 
-    from .test_rates import CachedCurve, select
+    from .test_rates import CachedCurve, select, select_pathways
 
     curve_reads, profile_reads = [], []
 
@@ -380,11 +380,12 @@ def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch)
     assert profile_reads[-1] == 2
     # Both branches simulate this species, but only pathway 9 occurred.
     assert len(doc.select_one({"name": "pathway_rates"}).renderers) == 2
-    picker = doc.get_model_by_name("rate_pathways")
-    picker.value = "Observed"
+    rows = doc.get_model_by_name("rate_count").tags[1]
+    observed = [row["id"] for row in rows if row["observed"]]
+    assert observed == [9]
+    select_pathways(doc, *observed, cluster=2)
     assert len(doc.select_one({"name": "pathway_rates"}).renderers) == 1
-    picker.value = "Custom"
-    picker.tags = [2, [12]]
+    select_pathways(doc, 12, cluster=2)
     assert doc.select_one({"name": "pathway_rates"}).select_one(
         {"type": Span}
     ).location == pytest.approx(6e-20, abs=1e-32)
@@ -403,7 +404,7 @@ def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch)
     np.testing.assert_allclose(source.data["rate"], parent_rates)
     assert len(doc.select_one({"name": "pathway_rates"}).renderers) == 2
     doc.roots[0].children[1].text = json.dumps(["inspect", "10:0:2"])
-    assert doc.get_model_by_name("rate_count").label == "1 of 2 pathways selected"
+    assert doc.get_model_by_name("rate_count").label == "1/2 pathways selected"
 
 
 def test_empty_tree_run(tree_database):

@@ -11,7 +11,7 @@ from apitofresview.plotting.explorer import build_document, session
 from apitofresview.plotting.explorer.plot import EVENT_TOOLTIP, _pathway_colors
 
 from .helpers import pathway_cohort
-from .test_rates import RateDatabase
+from .test_rates import RateDatabase, select_pathways
 
 
 def checkbox(doc, label):
@@ -148,7 +148,9 @@ def test_rates_include_all_simulated_pathways_even_when_all_escape(monkeypatch):
     assert rate.renderers[1].data_source.data["x"][0] == pytest.approx(
         17e-20, abs=1e-32
     )
-    doc.get_model_by_name("rate_pathways").value = "Observed"
+    rows = doc.get_model_by_name("rate_count").tags[1]
+    assert [row["id"] for row in rows if row["observed"]] == [7]
+    select_pathways(doc, 7)
     assert len(rate.renderers) == 1
 
 

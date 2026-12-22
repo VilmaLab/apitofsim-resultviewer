@@ -11,13 +11,18 @@ from bokeh.models import (
     BasicTickFormatter,
     BasicTicker,
     ColumnDataSource,
+    CustomJS,
     Div,
+    InlineStyleSheet,
     Label,
+    Legend,
+    LegendItem,
     Range1d,
     Span,
 )
 from bokeh.plotting import figure
 
+from workingtitle.bokeh.browser import ON_PLOT_FRAME
 from workingtitle.bokeh.workspace import prepare_toolbar
 
 from workingtitle.bokeh.ranges import update_reset_range
@@ -39,6 +44,81 @@ def rate_range(values, logarithmic):
     if logarithmic:
         return Range1d(lo / 1.2, hi * 1.2)
     return Range1d(0, hi * 1.05 if hi else 1)
+
+
+def rate_legend(chart):
+    legend = Legend(
+        name="rate_legend",
+        location="bottom_right",
+        stylesheets=[
+            InlineStyleSheet(
+                css="""
+            :host {
+                width: max-content;
+                max-width: calc(100% - 12px);
+                max-height: calc(100% - 12px);
+                transform-origin: bottom right;
+                overflow: hidden;
+            }
+            :host(:not([data-fit])) { visibility: hidden; }
+            :host([aria-expanded="false"]) {
+                transform: translate(-100%, -100%) scale(0.35) !important;
+                cursor: zoom-in;
+            }
+            :host([aria-expanded="true"]) { overflow: auto; cursor: zoom-out; }
+            :host([aria-expanded]) * { cursor: inherit; }
+        """
+            )
+        ],
+        label_text_font_size="12px",
+        label_text_font="sans-serif",
+        label_height=16,
+        glyph_height=16,
+        glyph_width=20,
+        spacing=2,
+        padding=5,
+        margin=6,
+        background_fill_alpha=0.8,
+    )
+    chart.add_layout(legend)
+    fit = CustomJS(
+        args=dict(plot=chart, legend=legend),
+        code=ON_PLOT_FRAME
+        + """
+        onPlotFrame(legend, "fitLegend", () => plot, (view, frame) => {
+            const el = view.views.find_one(legend)?.el
+            if (!el || !legend.items.length) return
+            const width = el.scrollWidth + 2 * legend.margin
+            const height = el.scrollHeight + 2 * legend.margin
+            const fits = width <= frame.width && height <= frame.height &&
+                width * height <= frame.width * frame.height / 4
+            el.dataset.fit = String(fits)
+            if (fits) {
+                for (const attr of ["aria-expanded", "role", "tabindex", "aria-label"]) el.removeAttribute(attr)
+                return
+            }
+            if (el.hasAttribute("aria-expanded")) return
+            el.setAttribute("role", "button")
+            el.setAttribute("aria-label", "Pathway legend")
+            el.setAttribute("aria-expanded", "false")
+            el.tabIndex = 0
+            el.onclick = () => {
+                if (el.hasAttribute("aria-expanded"))
+                    el.setAttribute("aria-expanded", String(el.getAttribute("aria-expanded") !== "true"))
+            }
+            el.onkeydown = event => {
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault()
+                    el.click()
+                }
+            }
+        })
+    """,
+    )
+    chart.js_on_change("inner_width", fit)
+    chart.js_on_change("inner_height", fit)
+    legend.js_on_change("items", fit)
+    return legend
 
 
 def readout_label(name, color="#111827"):
@@ -103,7 +183,6 @@ class RateViews:
                 .select("pathway_id", "rate_result_id")
                 .iter_rows()
             )
-        self.mode = ui.rate_pathways.value
         self.custom = {}
         self.chart = None
         self.colors = dict(colors)
@@ -167,61 +246,47 @@ class RateViews:
                 for (r, _), (node, pid, _) in self.tree.transitions.items()
                 if self.tree.nodes[r, node] == parent
             }
+        palette = [
+            color for color in PATHWAY_COLORS if color not in self.colors.values()
+        ] or PATHWAY_COLORS
+        names = {self.names.setdefault(pid, f"Pathway {pid}") for pid in curves}
+        for index, name in enumerate(sorted(names - self.colors.keys())):
+            self.colors[name] = palette[index % len(palette)]
         return curves, simulated
 
-    def change_preset(self, attr, old, new):
-        if new == "Custom":
-            return
-        self.mode = new
-        self.ui.rate_pathways.tags = []
-        self.update_pathways()
-
-    def commit_custom(self, attr, old, new):
-        if not new or new[0] != self.current_cluster:
-            return
-        self.mode = "Custom"
-        self.custom[self.current_cluster] = set(new[1])
-        self.update_pathways()
+    def select_pathways(self, cluster, ids):
+        if cluster == self.current_cluster:
+            self.custom[cluster] = set(ids)
+            self.update_pathways()
 
     def update_pathways(self):
         ui = self.ui
         ui.rate_plots.visible = enabled(ui.show_rates)
         if not ui.rate_plots.visible:
-            ui.rate_pathways.visible = ui.rate_count.visible = False
+            ui.rate_count.visible = False
             return
         data = self.curves()
         if isinstance(data, str):
-            ui.rate_pathways.visible = ui.rate_count.visible = False
+            ui.rate_count.visible = False
             if self.signature != data:
                 self.signature = data
                 self.marker, self.readouts = None, []
                 ui.rate_plots.children = [message(f"Rate curves unavailable: {data}")]
             return
         curves, simulated = data
-        selected = {
-            "All": curves.keys(),
-            "Simulated": simulated,
-            "Observed": self.observed,
-            "Custom": self.custom.get(self.current_cluster, simulated),
-        }[self.mode] & curves.keys()
-        ui.rate_pathways.visible = True
-        ui.rate_count.visible = self.mode == "Custom"
-        signature = (
-            self.current_cluster,
-            self.mode,
-            frozenset(selected),
-            enabled(ui.log_rates),
-        )
+        selected = self.custom.get(self.current_cluster, simulated) & curves.keys()
+        ui.rate_count.visible = True
+        signature = (self.current_cluster, frozenset(selected), enabled(ui.log_rates))
         if signature != self.signature:
             self.signature = signature
-            ui.rate_count.label = f"{len(selected)} of {len(curves)} pathways selected"
+            ui.rate_count.label = f"{len(selected)}/{len(curves)} pathways selected"
             ui.rate_count.tags = [
                 self.current_cluster,
-                self.mode,
                 [
                     dict(
                         id=pid,
-                        name=self.names.get(pid, f"Pathway {pid}"),
+                        name=self.names[pid],
+                        color=self.colors[self.names[pid]],
                         observed=pid in self.observed,
                         simulated=pid in simulated,
                         selected=pid in selected,
@@ -299,15 +364,6 @@ class RateViews:
         if not curves:
             self.ui.rate_plots.children = [message("No rate pathways to display.")]
             return
-        palette = [
-            color for color in PATHWAY_COLORS if color not in self.colors.values()
-        ] or PATHWAY_COLORS
-        names = {
-            self.names.get(curve.pathway_id, f"Pathway {curve.pathway_id}")
-            for curve in curves
-        }
-        for index, name in enumerate(sorted(names - self.colors.keys())):
-            self.colors[name] = palette[index % len(palette)]
         logarithmic = enabled(self.ui.log_rates)
         xs, ys, minima = [], [], []
         for curve in curves:
@@ -329,7 +385,7 @@ class RateViews:
         y_range = rate_range(ys, logarithmic)
         if logarithmic and len(minima) > 1:
             y_range.start = max(minima) / 1.2
-        notices, renderers = [], []
+        notices, renderers, items = [], [], []
         if self.chart is None or self.logarithmic != logarithmic:
             self.logarithmic = logarithmic
             self.layers = {}
@@ -355,13 +411,14 @@ class RateViews:
                 visible=False,
             )
             chart.add_layout(self.marker)
+            self.legend = rate_legend(chart)
         chart = self.chart
         update_reset_range(chart.y_range, y_range.start, y_range.end)
         for _, label in self.layers.values():
             label.visible = False
         for curve in curves:
-            name = self.names.get(curve.pathway_id, f"Pathway {curve.pathway_id}")
-            color = self.colors.get(name, COLORS["fragmentation"])
+            name = self.names[curve.pathway_id]
+            color = self.colors[name]
             if curve.histogram is None:
                 notices.append(message(f"Rate curve unavailable: {name}"))
             else:
@@ -376,12 +433,14 @@ class RateViews:
                     self.layers[curve.pathway_id] = renderer, label
                 renderer, label = self.layers[curve.pathway_id]
                 renderers.append(renderer)
+                items.append(LegendItem(label=name, renderers=[renderer]))
                 self.readouts.append((curve, label))
                 if not np.isfinite(renderer.data_source.data["y"]).any():
                     notices.append(
                         message(f"No {'positive ' if logarithmic else ''}rates: {name}")
                     )
         chart.renderers = renderers
+        self.legend.items = items
         self.ui.rate_plots.children = [chart, *notices]
 
     @staticmethod

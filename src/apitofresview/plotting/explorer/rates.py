@@ -191,7 +191,7 @@ class RateViews:
             )
         self.custom = {}
         self.chart = None
-        self.colors = dict(colors)
+        self.colors = colors
         self.curve_cache = {}
         self.profile_cache = {}
         self.signature = None
@@ -252,13 +252,15 @@ class RateViews:
                 for (r, _), (node, pid, _) in self.tree.transitions.items()
                 if self.tree.nodes[r, node] == parent
             }
-        palette = [
-            color for color in PATHWAY_COLORS if color not in self.colors.values()
-        ] or PATHWAY_COLORS
-        names = {self.names.setdefault(pid, f"Pathway {pid}") for pid in curves}
-        for index, name in enumerate(sorted(names - self.colors.keys())):
-            self.colors[name] = palette[index % len(palette)]
+        for pid in curves.keys() - self.names.keys():
+            self.names[pid] = f"Pathway {pid}"
         return curves, simulated
+
+    def pathway_color(self, pid):
+        # Only curves absent from the pathway report lack a shared color.
+        return self.colors.get(
+            self.names[pid], PATHWAY_COLORS[pid % len(PATHWAY_COLORS)]
+        )
 
     def select_pathways(self, cluster, ids):
         if cluster == self.current_cluster:
@@ -292,7 +294,7 @@ class RateViews:
                     dict(
                         id=pid,
                         name=self.names[pid],
-                        color=self.colors[self.names[pid]],
+                        color=self.pathway_color(pid),
                         observed=pid in self.observed,
                         simulated=pid in simulated,
                         selected=pid in selected,
@@ -491,7 +493,7 @@ class RateViews:
             label.visible = False
         for curve in curves:
             name = self.names[curve.pathway_id]
-            color = self.colors[name]
+            color = self.pathway_color(curve.pathway_id)
             if curve.histogram is None:
                 notices.append(message(f"Rate curve unavailable: {name}"))
             else:

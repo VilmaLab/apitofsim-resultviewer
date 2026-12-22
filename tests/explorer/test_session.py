@@ -707,6 +707,8 @@ def test_cumulative_pathway_areas(monkeypatch, mode, sizing):
 
 
 def test_fragmentation_grouping_and_pathway_overrides(monkeypatch):
+    from .test_rates import RateDatabase, select_pathways
+
     members, events, _, regions = cohort(
         [1, 2, 3],
         event(1, "collision", 1, 0, 0),
@@ -726,7 +728,7 @@ def test_fragmentation_grouping_and_pathway_overrides(monkeypatch):
         session, "load_data", lambda *args: (members, events, pathways, regions)
     )
     doc = Document()
-    build_document(None, doc, 1, 1)
+    build_document(RateDatabase(), doc, 1, 1)
 
     def checkbox(label):
         return next(
@@ -768,6 +770,12 @@ def test_fragmentation_grouping_and_pathway_overrides(monkeypatch):
     ]
     assert event_points()[2] == event_points()[4] == Category10[10][3]
     assert event_points()[6] == plot.COLORS["escape"]
+    checkbox("Fragmentation rate").active = [0]
+    select_pathways(doc, 7, 8)
+    for item in doc.get_model_by_name("rate_legend").items:
+        assert item.renderers[0].glyph.line_color == colors[item.label.value]
+    for row in doc.get_model_by_name("rate_count").tags[1]:
+        assert row["color"] == colors[row["name"]]
     checkbox("Cumulative").active = [0]
     cumulative = next(p for p in doc.select({"type": figure}) if p.name == "cdf")
     assert [r.glyph.fill_color for r in cumulative.renderers] == [

@@ -376,6 +376,30 @@ def test_collision_exact_readout_and_facet_spacing(monkeypatch):
     assert not doc.select_one({"name": "collision_event_readout"}).visible
 
 
+def test_rate_only_colors_follow_the_full_pathway_catalog(monkeypatch):
+    from apitofresview.plotting.explorer.plot import PATHWAY_COLORS
+
+    members, events, pathways, regions = rate_frames()
+    # An unobserved pathway from a different parent has no curve in this view.
+    pathways = pl.concat(
+        [pathways, pl.DataFrame({"pathway_id": [9], "pathway": ["Other → X + Y"]})]
+    )
+    monkeypatch.setattr(
+        session, "load_data", lambda *args: (members, events, pathways, regions)
+    )
+    doc = Document()
+    build_document(RateDatabase(), doc, 1, 1)
+    check(doc, "Fragmentation rate").active = [0]
+    select_pathways(doc, 8)
+    line = doc.get_model_by_name("pathway_rates").renderers[0]
+    assert line.glyph.line_color == PATHWAY_COLORS[2]
+    assert (
+        doc.get_model_by_name("rate_count").tags[1][1]["color"] == line.glyph.line_color
+    )
+    select_pathways(doc, 7, 8)
+    assert doc.get_model_by_name("pathway_rates").renderers[1] is line
+
+
 def test_rates_before_selection_and_custom(rate_doc):
     doc, db = rate_doc
     show = check(doc, "Fragmentation rate")

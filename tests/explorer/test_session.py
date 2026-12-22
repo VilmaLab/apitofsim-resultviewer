@@ -742,6 +742,10 @@ def test_fragmentation_grouping_and_pathway_overrides(monkeypatch):
     options = next(
         g for g in doc.select({"type": GroupBox}) if g.title == "Events"
     ).child
+
+    def event_options():
+        return [child.select_one({"type": CheckboxGroup}) for child in options.children]
+
     grouping = checkbox("Group fragmentations")
     facets = checkbox("Facet pathways")
     colors = plot._pathway_colors(fates.labels, "Parent → Parent")
@@ -762,7 +766,7 @@ def test_fragmentation_grouping_and_pathway_overrides(monkeypatch):
         return next(r.glyph for r in chart.renderers if "id" in r.data_source.data)
 
     assert grouping.active == [0] and not grouping.disabled
-    assert [w.labels[0] for w in options.children] == [
+    assert [w.labels[0] for w in event_options()] == [
         "Initial",
         "Collision",
         "Fragmentation",
@@ -783,7 +787,7 @@ def test_fragmentation_grouping_and_pathway_overrides(monkeypatch):
     ]
 
     grouping.active = []
-    assert [w.labels[0] for w in options.children] == [
+    assert [w.labels[0] for w in event_options()] == [
         "Initial",
         "Collision",
         "Parent → A + B",
@@ -820,7 +824,7 @@ def test_fragmentation_grouping_and_pathway_overrides(monkeypatch):
     fates.active = [fates.labels.index("Parent → C + D")]
     facets.active = [0]
     assert grouping.active == [0] and grouping.disabled
-    assert [w.labels[0] for w in options.children] == [
+    assert [w.labels[0] for w in event_options()] == [
         "Initial",
         "Collision",
         "Fragmentation",
@@ -848,7 +852,7 @@ def test_fragmentation_grouping_and_pathway_overrides(monkeypatch):
     assert event_points()[2] == colors["Parent → A + B"]
     assert 'content: "●"' in checkbox("Parent → A + B").stylesheets[0].css
     fates.active = []
-    assert all(w.disabled and w.active for w in options.children)
+    assert all(w.disabled and w.active for w in event_options())
     assert doc.to_json() is not None
 
 

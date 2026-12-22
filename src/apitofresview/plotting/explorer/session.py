@@ -8,7 +8,7 @@ from math import isfinite
 import polars as pl
 from apitofsim.plotting.events import NoRecordedEventsError
 from bokeh.events import DocumentReady
-from bokeh.layouts import column
+from bokeh.layouts import column, row
 from bokeh.models import CustomJS, Div, FixedTicker, Range1d
 
 from .aggregation import cumulative_areas, regional_fractions
@@ -57,6 +57,7 @@ from .tree import ExecutionTree, install_tree_controls
 
 
 MAX_COLLISIONS = 100_000
+COLLISION_GROUPS = ("collision", "rejected_collision")
 
 
 def build_document(
@@ -344,6 +345,28 @@ def build_document(
     selection_has_histories = not sparse
     details_key = None
     active_groups = set()
+    collision_warnings = {
+        kind: Div(
+            name=f"warning:{kind}",
+            text="⚠",
+            width=20,
+            margin=0,
+            styles={"color": "#b45309", "font-size": "16px"},
+        )
+        for kind in COLLISION_GROUPS
+    }
+    collision_rows = {
+        kind: row(
+            ui.event_options[kind], warning, sizing_mode="stretch_width", spacing=0
+        )
+        for kind, warning in collision_warnings.items()
+    }
+
+    collisions_limited = False
+
+    def limited_collisions():
+        return collisions_limited and not active_groups.isdisjoint(COLLISION_GROUPS)
+
     rates = RateViews(
         db,
         experiment,
@@ -483,19 +506,17 @@ def build_document(
         chosen_fates = {fate_names[i] for i in ui.fate.active}
         return select_realizations(realizations, (lo, hi), chosen_fates)
 
-    def set_selection(rid, event_id):
+    def set_selection(rid, event_id, *, candidates=None):
+        changed = rid != state["selected"]
         state["selected"], state["event"] = rid, event_id
-        state["candidates"] = {}
+        state["candidates"] = candidates or {}
         state["detail_page"] = None
-        update_selection(refit_collision=True)
-        if rid is not None:
+        if changed and limited_collisions() and enabled(ui.show_events):
+            render(preserve_candidates=True, refit_collision=not candidates)
+        else:
+            update_selection(refit_collision=not candidates)
+        if rid is not None or candidates:
             open_details()
-
-    def set_candidates(candidates):
-        state["selected"] = state["event"] = None
-        state["candidates"] = candidates
-        update_selection()
-        open_details()
 
     def open_details():
         full = ui.fullscreen_state.text == "full"
@@ -559,7 +580,7 @@ def build_document(
             if not selection_has_histories:
                 candidates = (
                     histories(
-                        tuple(candidates["realization_id"].unique()),
+                        tuple(dict.fromkeys(state["candidates"].values())),
                         tuple(state["candidates"]),
                     )
                     .filter(pl.col("id").is_in(state["candidates"]))
@@ -591,9 +612,9 @@ def build_document(
     def current_collision_panels():
         return list(rates.collision.children) if rates.collision.visible else []
 
-    def update_selection(*, refit_collision=False):
+    def update_selection(*, refit_collision=False, history=None):
         nonlocal rate_event
-        selected, selected_events = selected_history()
+        selected, selected_events = history or selected_history()
         selected_event = (
             selected_events.filter(pl.col("id") == state["event"])
             if state["event"] is not None
@@ -666,17 +687,19 @@ def build_document(
 
     def prepare_cohort():
         """Filter the cohort, then update its details and summary."""
-        nonlocal selection_has_histories
+        nonlocal selection_has_histories, collisions_limited
         chosen = selected_cohort()
         chosen_ids = chosen["id"]
         if state["selected"] not in chosen_ids:
             state["selected"] = state["event"] = None
             state["detail_page"] = None
+        collision_count = chosen["collisions"].sum()
+        collisions_limited = collision_count > MAX_COLLISIONS
         selection_has_histories = not sparse
         if (
             sparse
             and not chosen.is_empty()
-            and chosen["collisions"].sum() <= MAX_COLLISIONS
+            and not collisions_limited
             and (
                 enabled(ui.event_options["collision"])
                 or enabled(ui.event_options["rejected_collision"])
@@ -709,9 +732,8 @@ def build_document(
             if sparse
             else chosen_events["z_clamped"].sum()
         )
-        collision_count = chosen["collisions"].sum()
         collision_notice = ""
-        if collision_count > MAX_COLLISIONS:
+        if collisions_limited:
             collision_notice = (
                 f"Collisions hidden: {collision_count:,} exceeds the {MAX_COLLISIONS:,} "
                 "collision limit. "
@@ -724,10 +746,11 @@ def build_document(
                 else "Use the realizations pager to select histories with fewer collisions; "
                 "a single realization can exceed the limit."
             )
+        for warning in collision_warnings.values():
+            warning.html_attributes = {"title": collision_notice}
         ui.quality.text = "<br>".join(
             message
             for message in (
-                collision_notice,
                 f"{clamped} events with negative z position have been clamped to 0"
                 if clamped
                 else "",
@@ -827,7 +850,6 @@ def build_document(
             else fate_colors[kind]
             for kind in kinds
         }
-        collisions_limited = chosen["collisions"].sum() > MAX_COLLISIONS
         for kind, widget in ui.event_options.items():
             if kind == "escape":
                 available = (
@@ -876,9 +898,11 @@ def build_document(
                     or kind not in fate_names
                     or kind in selected_fates
                 ) and kind in available_events["event_pathway"]
-            widget.disabled = not available or (
-                kind in ("collision", "rejected_collision") and collisions_limited
-            )
+            widget.disabled = not available
+            if kind in collision_warnings:
+                collision_warnings[kind].visible = (
+                    collisions_limited and available and enabled(widget)
+                )
         ui.event_options["escape"].labels = ["Escape"]
         children = []
         for kind in kinds:
@@ -904,7 +928,7 @@ def build_document(
                     container.child.children = [ui.event_options[key] for key in keys]
                     children.append(container)
             else:
-                children.append(ui.event_options[kind])
+                children.append(collision_rows.get(kind, ui.event_options[kind]))
         ui.event_controls.children = children
         active_groups = {
             kind
@@ -986,7 +1010,9 @@ def build_document(
             ).alias("event_escape"),
         )
 
-    def assemble_panels(chosen, chosen_events, grouped, event_colors, active_groups):
+    def assemble_panels(
+        chosen, chosen_events, grouped, event_colors, active_groups, refit_collision
+    ):
         """Position the cohort and assemble shared-axis plots."""
         nonlocal selection_events, collision_coordinates, collision_panels
         nonlocal shared_x, shared_y, x_mode, y_mode, schematic
@@ -1170,11 +1196,13 @@ def build_document(
             def on_selected(attr, old, new):
                 if new and not state["updating"]:
                     if len(new) > 1 and ui.layout.value != "beeswarm":
-                        set_candidates(
-                            {
+                        set_selection(
+                            None,
+                            None,
+                            candidates={
                                 source.data["id"][i]: source.data["realization_id"][i]
                                 for i in new
-                            }
+                            },
                         )
                     else:
                         i = new[0]
@@ -1185,6 +1213,9 @@ def build_document(
 
             return on_selected
 
+        history = selected_history()
+        limited = limited_collisions()
+        has_events = False
         for members, row_name, pid in rows:
             row_key = (
                 ("pathway", pid)
@@ -1234,7 +1265,30 @@ def build_document(
                         members["realization_number"].max() or 1,
                     )
                 )
-                signature = (event_key, bounds)
+                # Limit only the Realizations layer. The detail history already
+                # contains every collision for the selected realization.
+                plotted = summary_events
+                selected_id = None
+                if limited:
+                    plotted = plotted.filter(pl.col("type") != "collision")
+                    if (
+                        state["selected"] is not None
+                        and state["selected"] in members["id"]
+                    ):
+                        selected_id = state["selected"]
+                        collisions = history[1].filter(
+                            (pl.col("type") == "collision")
+                            & pl.col("event_group").is_in(active_groups)
+                        )
+                        plotted = pl.concat(
+                            [
+                                plotted,
+                                position_events(collisions, mapped_regions, mode),
+                            ],
+                            how="diagonal_relaxed",
+                        ).sort("realization_number", "event_number")
+                has_events |= not plotted.is_empty()
+                signature = (event_key, bounds, selected_id)
                 if cached is None:
                     view = _event_plot(
                         shared_x,
@@ -1251,7 +1305,7 @@ def build_document(
                 else:
                     _, view = cached
                 if cached is None or cached[0] != signature:
-                    event_frame = layout_events(summary_events, y_layout)
+                    event_frame = layout_events(plotted, y_layout)
                     if "current_cluster_id" in event_frame.columns:
                         event_frame = event_frame.with_columns(
                             pl.col("current_cluster_id")
@@ -1484,11 +1538,7 @@ def build_document(
                 if chart.xaxis[0].visible:
                     chart.xaxis.axis_label = axis_label
             panels.extend(plots)
-        if (
-            enabled(ui.show_events)
-            and not chosen.is_empty()
-            and positioned.filter(pl.col("event_group").is_in(active_groups)).is_empty()
-        ):
+        if enabled(ui.show_events) and not chosen.is_empty() and not has_events:
             panels.insert(
                 0,
                 panel_notice(
@@ -1538,7 +1588,7 @@ def build_document(
         for key in event_panels.keys() - next_events.keys():
             event_panels[key][1].dispose()
         event_panels, summary_panels = next_events, next_summaries
-        update_selection()
+        update_selection(refit_collision=refit_collision, history=history)
         collision_panels = current_collision_panels()
         insert_collision_panels(panels)
         sync_collision_spacing(panels)
@@ -1554,7 +1604,7 @@ def build_document(
         ):
             panel.js_on_change("inner_width", align_notes)
 
-    def render(*, preserve_candidates=False):
+    def render(*, preserve_candidates=False, refit_collision=False):
         nonlocal chosen, chosen_events, active_groups, details_key, cohort_key
         if state["updating"]:
             return
@@ -1584,7 +1634,12 @@ def build_document(
                 grouped, event_colors, active_groups = sync_event_controls()
                 sync_display_controls(event_colors)
                 assemble_panels(
-                    chosen, chosen_events, grouped, event_colors, active_groups
+                    chosen,
+                    chosen_events,
+                    grouped,
+                    event_colors,
+                    active_groups,
+                    refit_collision,
                 )
         finally:
             state["updating"] = False

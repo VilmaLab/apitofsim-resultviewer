@@ -28,7 +28,9 @@ def test_collision_budget_and_pager(monkeypatch, limit, safe):
     doc = Document()
     session.build_document(None, doc, 1, 1)
     collision = doc.select_one({"name": "event:collision"})
-    notice = next(d for d in doc.select({"type": Div}) if "Collisions hidden" in d.text)
+    notice = doc.select_one({"name": "warning:collision"})
+    assert notice.visible and not collision.disabled
+    assert all("Collisions hidden" not in d.text for d in doc.select({"type": Div}))
 
     def widget(label):
         return next(
@@ -43,16 +45,19 @@ def test_collision_budget_and_pager(monkeypatch, limit, safe):
             for kind in renderer.data_source.data.get("type", [])
         }
 
-    assert collision.disabled
     assert "collision" not in plotted_types()
     assert "escape" in plotted_types()
     if safe:
-        assert f"no more than {safe} realization" in notice.text
+        assert f"no more than {safe} realization" in notice.html_attributes["title"]
     else:
-        assert "a single realization can exceed the limit" in notice.text
+        assert (
+            "a single realization can exceed the limit"
+            in notice.html_attributes["title"]
+        )
     widget("Separate rejected collisions").active = [0]
     rejected = doc.select_one({"name": "event:rejected_collision"})
-    assert collision.disabled and rejected.disabled
+    assert not collision.disabled and not rejected.disabled
+    assert doc.select_one({"name": "warning:rejected_collision"}).visible
     assert "collision" not in plotted_types()
 
     pager = widget("Realizations pager")
@@ -61,17 +66,20 @@ def test_collision_budget_and_pager(monkeypatch, limit, safe):
     # Includes exactly the limit for limit=7, and a smaller actual total otherwise.
     slider.value = (2, 3) if limit == 7 else (1, 1)
     assert not collision.disabled
-    assert "Collisions hidden" not in notice.text
+    assert not notice.visible
+    assert "Collisions hidden" not in notice.html_attributes["title"]
     assert "collision" in plotted_types()
     # Expanding or switching the pager off must protect the plot again.
     pager.active = []
-    assert collision.disabled and rejected.disabled
+    assert not collision.disabled and not rejected.disabled
+    assert doc.select_one({"name": "warning:rejected_collision"}).visible
     assert "collision" not in plotted_types()
-    assert "Collisions hidden" in notice.text
+    assert "Collisions hidden" in notice.html_attributes["title"]
     pager.active = [0]
     assert not collision.disabled
+    assert not notice.visible
     slider.value = (4, 4)
-    assert "Collisions hidden" not in notice.text
+    assert "Collisions hidden" not in notice.html_attributes["title"]
     assert "collision" not in plotted_types()
 
 
@@ -100,12 +108,55 @@ def test_pathway_collision_budget_is_shared(monkeypatch):
     )
     pager.active = [0]
     doc.select_one({"type": RangeSlider}).value = (1, 1)
-    assert collision.disabled  # One realization per pathway is two in total.
+    # One realization per pathway is two in total.
+    notice = doc.select_one({"name": "warning:collision"})
+    assert notice.visible
     fate = next(
         w for w in doc.select({"type": CheckboxGroup}) if "Parent → C + D" in w.labels
     )
     fate.active = [fate.labels.index("Parent → C + D")]
     assert not collision.disabled
+    assert not notice.visible
+
+
+def test_limited_collisions_follow_selection_and_group_filters(monkeypatch):
+    members, events, pathways, regions = cohort(
+        [1, 2],
+        event(1, "collision", 1, 0, 1),
+        event(2, "escape", 1, 1, 5),
+        event(3, "collision", 2, 0, 1),
+        event(4, "collision", 2, 1, 2),
+        event(5, "escape", 2, 2, 5),
+    )
+    events = events.with_columns((pl.col("id") != 4).alias("accepted"))
+    monkeypatch.setattr(session, "MAX_COLLISIONS", 1)
+    monkeypatch.setattr(
+        session, "load_data", lambda *args: (members, events, pathways, regions)
+    )
+    doc = Document()
+    session.build_document(None, doc, 1, 1)
+    source = next(
+        r.data_source
+        for r in doc.select_one({"name": "events"}).renderers
+        if hasattr(r, "data_source") and "id" in r.data_source.data
+    )
+    assert source.data["id"] == [2, 5]
+    source.selected.indices = [0]
+    assert source.data["id"] == [1, 2, 5]
+    source.selected.indices = [2]
+    assert source.data["id"] == [2, 3, 4, 5]
+    separate = next(
+        w
+        for w in doc.select({"type": CheckboxGroup})
+        if w.labels == ["Separate rejected collisions"]
+    )
+    separate.active = [0]
+    doc.select_one({"name": "event:collision"}).active = []
+    assert source.data["id"] == [2, 4, 5]
+    assert not doc.select_one({"name": "warning:collision"}).visible
+    assert doc.select_one({"name": "warning:rejected_collision"}).visible
+    doc.select_one({"name": "event:rejected_collision"}).active = []
+    assert source.data["id"] == [2, 5]
 
 
 def test_collision_limit_browser(monkeypatch, page):
@@ -124,10 +175,13 @@ def test_collision_limit_browser(monkeypatch, page):
     with serve_explorer(monkeypatch, frames) as url:
         page.goto(url)
         collision = page.get_by_label("Collision", exact=True)
-        expect(collision).to_be_disabled()
-        expect(page.get_by_text("Collisions hidden:")).to_contain_text(
-            "no more than 1 realization in total"
-        )
+        expect(collision).to_be_enabled()
+        warning = page.locator('[title*="no more than 1 realization in total"]')
+        expect(warning).to_be_visible()
+        collision.uncheck()
+        expect(warning).to_be_hidden()
+        collision.check()
+        expect(warning).to_be_visible()
         page.get_by_label("Realizations pager", exact=True).check()
         page.evaluate("""() => {
             const slider = [...Bokeh.documents[0]._all_models.values()]
@@ -135,12 +189,12 @@ def test_collision_limit_browser(monkeypatch, page):
             slider.value = [1, 1];
         }""")
         expect(collision).to_be_enabled()
-        expect(page.get_by_text("Collisions hidden:")).to_have_count(0)
+        expect(warning).to_be_hidden()
         page.get_by_label("Realizations pager", exact=True).uncheck()
-        expect(collision).to_be_disabled()
+        expect(warning).to_be_visible()
 
 
-def test_details_reveal_one_collision_above_the_limit(monkeypatch, page):
+def test_details_reveal_selected_collisions_above_the_limit(monkeypatch, page):
     from playwright.sync_api import expect
 
     from .helpers import collision_cohort
@@ -159,7 +213,8 @@ def test_details_reveal_one_collision_above_the_limit(monkeypatch, page):
     with serve_explorer(monkeypatch, (overview, sparse, pathways, regions)) as url:
         page.set_viewport_size({"width": 1280, "height": 900})
         page.goto(url)
-        expect(page.get_by_label("Collision", exact=True)).to_be_disabled()
+        collision = page.get_by_label("Collision", exact=True)
+        expect(collision).to_be_enabled()
         page.get_by_label("X coordinate").select_option(label="Axial distance (mm)")
         page.wait_for_function("""() => {
             const plots = Bokeh.documents[0].get_model_by_name('explorer_plots');
@@ -170,9 +225,9 @@ def test_details_reveal_one_collision_above_the_limit(monkeypatch, page):
             return true;
         }""")
 
-        def check_plot(temporary_x, highlight_x):
+        def check_plot(temporary_x, highlight_x, ids=(6,)):
             page.wait_for_function(
-                """([temporaryX, highlightX]) => {
+                """([temporaryX, highlightX, ids]) => {
                     const plots = Bokeh.documents[0].get_model_by_name('explorer_plots');
                     const plot = plots.children.find(p => p.name === 'events');
                     const temporary = plot.renderers.find(
@@ -182,17 +237,20 @@ def test_details_reveal_one_collision_above_the_limit(monkeypatch, page):
                         r => r.glyph?.size?.value === 20
                     ).data_source.data;
                     const plotted = plot.renderers.flatMap(r => r.data_source?.data.id ?? []);
-                    return plotted.length === 1 && plotted[0] === 6 &&
+                    return plotted.join() === ids.join() &&
                         temporary?.x.length === (temporaryX === null ? 0 : 1) &&
                         (temporaryX === null || (temporary.x[0] === temporaryX && temporary.y[0] === 1)) &&
                         highlight.position.length === (highlightX === null ? 0 : 1) &&
                         (highlightX === null || (highlight.position[0] === highlightX && highlight.plot_y[0] === 1));
                 }""",
-                arg=[temporary_x, highlight_x],
+                arg=[temporary_x, highlight_x, ids],
                 timeout=5000,
             )
             expect(page.get_by_text("Selected hidden event")).to_have_count(0)
 
+        check_plot(None, 5000, (1, 3, 4, 6))
+        collision.uncheck()
+        check_plot(None, 5000)
         # The paired after-state shares the before-state's location on the plot.
         page.get_by_role("button", name="Inspect event #2", exact=True).click()
         check_plot(1000, 1000)
@@ -202,5 +260,7 @@ def test_details_reveal_one_collision_above_the_limit(monkeypatch, page):
         check_plot(None, 5000)
         page.get_by_role("button", name="Inspect event #1", exact=True).click()
         check_plot(1000, 1000)
+        collision.check()
+        check_plot(None, 1000, (1, 3, 4, 6))
         page.get_by_role("button", name="Clear selection", exact=True).click()
         check_plot(None, None)

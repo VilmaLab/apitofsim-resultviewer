@@ -153,8 +153,16 @@ escapes by default. Click the cumulative icon beside a branch to count that
 node's immediate outcomes instead; the denominator remains all selected
 histories in the facet. Fragmentation details show → charged daughter, with the
 full pathway on hover. Before/after rows share time and position, while energy
-and motion remain independently inspectable. Rate panels follow the selected
-state's species. Interrupted histories remain incomplete.
+and motion remain independently inspectable. Gas collision rates follow the
+selected state's species. Interrupted histories remain incomplete.
+
+**Fragmentation rate** pools energy samples and shows all simulated pathways
+across the tree by default. Enable **Facet by history** to see each route's
+energy distribution and outgoing curves together. The blue histogram follows
+the selected realization through the tree. The energy marker and rate readouts
+appear in the facet for the inspected event. Use the pathway count button to
+select curves independently of the main tree. A pathway shared by multiple
+routes has one selection across those routes.
 
 Enable **Species populations** under **Views** to see charged ions per selected
 realization. Each facet uses its own selected cohort as the denominator. A

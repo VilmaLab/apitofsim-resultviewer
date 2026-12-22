@@ -189,15 +189,21 @@ class RateViews:
                 .select("pathway_id", "rate_result_id")
                 .iter_rows()
             )
-        self.custom = {}
-        self.chart = None
+        self.custom = None
         self.colors = colors
-        self.curve_cache = {}
         self.profile_cache = {}
         self.signature = None
-        self.marker = None
-        self.readouts = []
-        self.energy_range = None
+        self.panels = {}
+        self.active_panels = {}
+        self.routes = (
+            {
+                key: route or tree.species[cluster]
+                for key, route in tree.node_routes.items()
+                if key[0] in self.results
+            }
+            if tree
+            else {}
+        )
         self.current_cluster = cluster
         self.collision_context = None
         self.profile = None
@@ -212,14 +218,39 @@ class RateViews:
         self.collision_notice = message("")
         self.event = None
 
+    @cached_property
     def curves(self):
-        parent = self.current_cluster
-        if parent not in self.curve_cache:
+        curves, simulated = {}, set()
+        self.groups = {
+            key: {pid for _, pid, _ in self.tree.outgoing.get(key, ())}
+            for key in self.routes
+        }
+        self.errors = []
+        parents = (
+            dict.fromkeys(
+                self.tree.nodes[key] for key, ids in self.groups.items() if ids
+            )
+            if self.tree
+            else [self.cluster]
+        )
+        for parent in parents:
             try:
-                self.curve_cache[parent] = self.load_curves(parent)
+                outgoing, enabled_ids = self.load_curves(parent)
             except (ValueError, RuntimeError, AttributeError) as exc:
-                self.curve_cache[parent] = str(exc)
-        return self.curve_cache[parent]
+                self.errors.append(message(f"Rate curves unavailable: {exc}"))
+                continue
+            curves.update(outgoing)
+            simulated.update(enabled_ids)
+            if self.tree:
+                for key, ids in self.groups.items():
+                    if self.tree.nodes[key] == parent:
+                        ids.update(outgoing.keys() - enabled_ids)
+        return curves, simulated
+
+    @cached_property
+    def energies(self):
+        data = energy_histograms(self.db, self.run, self.cluster, tree=bool(self.tree))
+        return data if self.tree and data else {None: data}
 
     def load_curves(self, parent):
         results = self.results
@@ -263,8 +294,8 @@ class RateViews:
         )
 
     def select_pathways(self, cluster, ids):
-        if cluster == self.current_cluster:
-            self.custom[cluster] = set(ids)
+        if cluster == self.cluster:
+            self.custom = set(ids)
             self.update_pathways()
 
     def update_pathways(self):
@@ -273,23 +304,16 @@ class RateViews:
         if not ui.rate_plots.visible:
             ui.rate_count.visible = False
             return
-        data = self.curves()
-        if isinstance(data, str):
-            ui.rate_count.visible = False
-            if self.signature != data:
-                self.signature = data
-                self.marker, self.readouts = None, []
-                ui.rate_plots.children = [message(f"Rate curves unavailable: {data}")]
-            return
-        curves, simulated = data
-        selected = self.custom.get(self.current_cluster, simulated) & curves.keys()
-        ui.rate_count.visible = True
-        signature = (self.current_cluster, frozenset(selected), enabled(ui.log_rates))
+        curves, simulated = self.curves
+        selected = (simulated if self.custom is None else self.custom) & curves.keys()
+        ui.rate_count.visible = bool(curves)
+        faceted = self.tree and enabled(ui.rate_facets)
+        signature = (frozenset(selected), enabled(ui.log_rates), bool(faceted))
         if signature != self.signature:
             self.signature = signature
             ui.rate_count.label = f"{len(selected)}/{len(curves)} pathways selected"
             ui.rate_count.tags = [
-                self.current_cluster,
+                self.cluster,
                 [
                     dict(
                         id=pid,
@@ -301,13 +325,45 @@ class RateViews:
                     )
                     for pid in curves
                 ],
+                [
+                    (self.routes[key], sorted(ids & curves.keys()))
+                    for key, ids in self.groups.items()
+                    if ids & curves.keys()
+                ],
             ]
-            self.build_rates(
-                [curve for pid, curve in curves.items() if pid in selected]
-            )
-        if selected:
-            self.update_energy_selection()
+            self.active_panels = {}
+            children = []
+            for key, ids in (self.groups if faceted else {None: selected}).items():
+                visible = [
+                    curve
+                    for pid, curve in curves.items()
+                    if pid in selected and pid in ids
+                ]
+                if not visible and (not self.tree or self.energies.get(key) is None):
+                    continue
+                if key not in self.panels:
+                    self.panels[key] = RatePanel(
+                        self, self.energies.get(key), self.routes.get(key)
+                    )
+                panel = self.active_panels[key] = self.panels[key]
+                children.extend(panel.build_rates(visible))
+            ui.rate_plots.children = children + self.errors or [
+                message("No rate pathways to display.")
+            ]
+        for panel in self.active_panels.values():
+            panel.update_energy_selection(self.event)
         self.update_rate_annotations()
+
+    def update_rate_annotations(self):
+        if not enabled(self.ui.show_rates):
+            return
+        event = self.event
+        for key, panel in self.active_panels.items():
+            matches = event and key == (
+                event.get("result_id"),
+                event.get("particle_index"),
+            )
+            panel.update_rate_annotations(event if key is None or matches else None)
 
     def update(self, event, *, refit_collision=False):
         self.event = event
@@ -318,212 +374,12 @@ class RateViews:
         )
         if current != self.current_cluster:
             self.current_cluster = current
-            self.energy_range = self.chart = self.marker = None
-            self.signature = None
             self.profile = self.profile_error = None
             self.collision_key = None
             if self.collision_context is not None:
                 self.configure_collision(*self.collision_context)
         self.update_collision(refit=refit_collision)
         self.update_pathways()
-
-    def update_rate_annotations(self):
-        if not enabled(self.ui.show_rates) or self.marker is None:
-            return
-        event = self.event
-        energy = internal_energy(
-            event.get("rot_energy") if event else None,
-            event.get("vibrational_energy") if event else None,
-        )
-        value = None if energy is None else float(energy.to("J").magnitude)
-        self.marker.visible = value is not None and np.isfinite(value)
-        if self.marker.visible:
-            self.marker.location = value
-            # Extend rather than reset the user's energy zoom on selection.
-            padding = (self.energy_range.end - self.energy_range.start) * 0.03
-            if value <= self.energy_range.start:
-                self.energy_range.start = value - padding
-            if value >= self.energy_range.end:
-                self.energy_range.end = value + padding
-        placed = {}
-        show = enabled(self.ui.show_readoffs) and self.marker.visible
-        chart = self.chart
-        for curve, label in self.readouts:
-            if not show:
-                label.visible = False
-                continue
-            try:
-                rate = float(
-                    curve.rate_at(energy - curve.bonding_energy).to("1/s").magnitude
-                )
-            except ValueError, ApiTofRateConstantOverflow:
-                rate = np.nan
-            if (
-                not np.isfinite(rate)
-                or not chart.y_range.start <= rate <= chart.y_range.end
-            ):
-                label.visible = False
-                continue
-            # Stack equal-value readouts so coincident pathways remain readable.
-            offset = placed.get(rate, 0)
-            place_readout(label, chart, value, rate, enabled(self.ui.log_rates), offset)
-            placed[rate] = offset + 14
-
-    @cached_property
-    def energies(self):
-        return energy_histograms(self.db, self.run, self.cluster)
-
-    def add_energy_histograms(self, chart):
-        data = self.energies
-        if data is None:
-            return []
-        # Compare individual realizations on a fixed scale while letting the
-        # pooled distribution fill the frame independently.
-        for key, peak in (
-            ("density", data.peak * 1.05),
-            ("pooled_density", data.pooled.max()),
-        ):
-            chart.extra_y_ranges[key] = Range1d(0, peak)
-            chart.extra_y_scales[key] = LinearScale()
-        chart.add_layout(
-            LinearAxis(
-                y_range_name="density",
-                axis_label="Probability density",
-                ticker=FixedTicker(ticks=[]),
-            ),
-            "right",
-        )
-        bars = []
-        for name, key, density, color, alpha in (
-            ("all_energies", "pooled_density", data.pooled, "black", 0.09),
-            (
-                "selected_energies",
-                "density",
-                np.zeros_like(data.pooled),
-                "#2563eb",
-                0.22,
-            ),
-        ):
-            bars.append(
-                chart.quad(
-                    name=name,
-                    left=data.edges[:-1],
-                    right=data.edges[1:],
-                    bottom=0,
-                    top=density,
-                    fill_color=color,
-                    fill_alpha=alpha,
-                    line_color=None,
-                    level="underlay",
-                    y_range_name=key,
-                )
-            )
-        self.energy_member = None
-        return bars
-
-    def update_energy_selection(self):
-        if not self.histograms:
-            return
-        member = self.event["realization_id"] if self.event else None
-        if member != self.energy_member:
-            self.energy_member = member
-            self.histograms[1].data_source.data["top"] = self.energies.density(member)
-
-    def build_rates(self, curves):
-        self.readouts = []
-        if not curves:
-            self.ui.rate_plots.children = [message("No rate pathways to display.")]
-            return
-        logarithmic = enabled(self.ui.log_rates)
-        xs, ys, minima = [], [], []
-        for curve in curves:
-            if curve.histogram is not None:
-                xs.extend(self.internal_energies(curve))
-                ys.extend(curve.histogram.y)
-                positive = np.asarray(curve.histogram.y)
-                positive = positive[np.isfinite(positive) & (positive > 0)]
-                if len(positive):
-                    minima.append(float(positive.min()))
-        finite_x = np.asarray(xs, dtype=float)
-        finite_x = finite_x[np.isfinite(finite_x)]
-        maximum = float(finite_x.max()) if len(finite_x) else 1e-20
-        minimum = min(0, float(finite_x.min())) if len(finite_x) else 0
-        maximum = maximum if maximum > minimum else minimum + 1e-20
-        if self.energies is not None:
-            minimum = min(minimum, self.energies.edges[0])
-            maximum = max(maximum, self.energies.edges[-1])
-        if self.energy_range is None:
-            self.energy_range = Range1d(minimum, maximum)
-        update_reset_range(self.energy_range, minimum, maximum)
-        y_range = rate_range(ys, logarithmic)
-        if logarithmic and len(minima) > 1:
-            y_range.start = max(minima) / 1.2
-        notices, renderers, items = [], [], []
-        if self.chart is None or self.logarithmic != logarithmic:
-            self.logarithmic = logarithmic
-            self.layers = {}
-            chart = self.chart = figure(
-                title="Fragmentation rate",
-                x_range=self.energy_range,
-                y_range=y_range,
-                x_axis_label="Internal energy (J)",
-                y_axis_label="Fragmentation rate (s⁻¹)",
-                y_axis_type="log" if logarithmic else "linear",
-                height=260,
-                sizing_mode="stretch_width",
-                tools="pan,wheel_zoom,box_zoom,reset,save",
-                name="pathway_rates",
-            )
-            prepare_toolbar(chart)
-            chart.xaxis.ticker = BasicTicker(desired_num_ticks=4)
-            chart.xaxis.major_label_policy = NoOverlap()
-            chart.xaxis.formatter = BasicTickFormatter(precision=1)
-            self.marker = Span(
-                dimension="height",
-                line_color="#111827",
-                line_dash="dashed",
-                visible=False,
-            )
-            chart.add_layout(self.marker)
-            self.legend = rate_legend(chart)
-            self.histograms = self.add_energy_histograms(chart)
-        chart = self.chart
-        update_reset_range(chart.y_range, y_range.start, y_range.end)
-        for _, label in self.layers.values():
-            label.visible = False
-        for curve in curves:
-            name = self.names[curve.pathway_id]
-            color = self.pathway_color(curve.pathway_id)
-            if curve.histogram is None:
-                notices.append(message(f"Rate curve unavailable: {name}"))
-            else:
-                if curve.pathway_id not in self.layers:
-                    x = self.internal_energies(curve)
-                    y = np.asarray(curve.histogram.y, dtype=float).copy()
-                    valid = np.isfinite(y) & (y > 0 if logarithmic else y >= 0)
-                    y[~valid] = np.nan
-                    renderer = chart.line(x, y, color=color, line_width=2)
-                    label = readout_label("fragmentation_readout", color)
-                    chart.add_layout(label)
-                    self.layers[curve.pathway_id] = renderer, label
-                renderer, label = self.layers[curve.pathway_id]
-                renderers.append(renderer)
-                items.append(LegendItem(label=name, renderers=[renderer]))
-                self.readouts.append((curve, label))
-                if not np.isfinite(renderer.data_source.data["y"]).any():
-                    notices.append(
-                        message(f"No {'positive ' if logarithmic else ''}rates: {name}")
-                    )
-        chart.renderers = [*renderers, *self.histograms]
-        self.legend.items = items
-        self.ui.rate_plots.children = [chart, *notices]
-
-    @staticmethod
-    def internal_energies(curve):
-        # apitofsim stores k(delta_E); E_internal = delta_E + bonding energy.
-        return np.asarray(curve.histogram.x.to("J").magnitude) + float(
-            curve.bonding_energy.to("J").magnitude
-        )
 
     def configure_collision(self, mapped_regions, shared_x, spatial):
         self.collision_context = (mapped_regions, shared_x, spatial)
@@ -715,4 +571,208 @@ class RateViews:
             np.insert(self.positions, index, z),
             np.insert(self.mapped, index, x),
             index,
+        )
+
+
+class RatePanel:
+    """One pooled plot or one execution node, retained across selection changes."""
+
+    def __init__(self, rates, energies, route):
+        self.rates = rates
+        self.ui = rates.ui
+        self.energies = energies
+        self.title = f"Fragmentation rate · {route}" if route else "Fragmentation rate"
+        self.chart = self.energy_range = self.signature = None
+
+    def update_rate_annotations(self, event):
+        energy = internal_energy(
+            event.get("rot_energy") if event else None,
+            event.get("vibrational_energy") if event else None,
+        )
+        value = None if energy is None else float(energy.to("J").magnitude)
+        self.marker.visible = value is not None and np.isfinite(value)
+        if self.marker.visible:
+            self.marker.location = value
+            # Extend rather than reset the user's energy zoom on selection.
+            padding = (self.energy_range.end - self.energy_range.start) * 0.03
+            if value <= self.energy_range.start:
+                self.energy_range.start = value - padding
+            if value >= self.energy_range.end:
+                self.energy_range.end = value + padding
+        placed = {}
+        show = enabled(self.ui.show_readoffs) and self.marker.visible
+        chart = self.chart
+        for curve, label in self.readouts:
+            if not show:
+                label.visible = False
+                continue
+            try:
+                rate = float(
+                    curve.rate_at(energy - curve.bonding_energy).to("1/s").magnitude
+                )
+            except ValueError, ApiTofRateConstantOverflow:
+                rate = np.nan
+            if (
+                not np.isfinite(rate)
+                or not chart.y_range.start <= rate <= chart.y_range.end
+            ):
+                label.visible = False
+                continue
+            # Stack equal-value readouts so coincident pathways remain readable.
+            offset = placed.get(rate, 0)
+            place_readout(label, chart, value, rate, enabled(self.ui.log_rates), offset)
+            placed[rate] = offset + 14
+
+    def add_energy_histograms(self, chart):
+        data = self.energies
+        if data is None:
+            return []
+        # Compare individual realizations on a fixed scale while letting the
+        # pooled distribution fill the frame independently.
+        for key, peak in (
+            ("density", data.peak * 1.05),
+            ("pooled_density", data.pooled.max()),
+        ):
+            chart.extra_y_ranges[key] = Range1d(0, peak)
+            chart.extra_y_scales[key] = LinearScale()
+        chart.add_layout(
+            LinearAxis(
+                y_range_name="density",
+                axis_label="Probability density",
+                ticker=FixedTicker(ticks=[]),
+            ),
+            "right",
+        )
+        bars = []
+        for name, key, density, color, alpha in (
+            ("all_energies", "pooled_density", data.pooled, "black", 0.09),
+            (
+                "selected_energies",
+                "density",
+                np.zeros_like(data.pooled),
+                "#2563eb",
+                0.22,
+            ),
+        ):
+            bars.append(
+                chart.quad(
+                    name=name,
+                    left=data.edges[:-1],
+                    right=data.edges[1:],
+                    bottom=0,
+                    top=density,
+                    fill_color=color,
+                    fill_alpha=alpha,
+                    line_color=None,
+                    level="underlay",
+                    y_range_name=key,
+                )
+            )
+        self.energy_member = None
+        return bars
+
+    def update_energy_selection(self, event):
+        if not self.histograms:
+            return
+        member = event["realization_id"] if event else None
+        if member != self.energy_member:
+            self.energy_member = member
+            self.histograms[1].data_source.data["top"] = self.energies.density(member)
+
+    def build_rates(self, curves):
+        logarithmic = enabled(self.ui.log_rates)
+        signature = logarithmic, tuple(curve.pathway_id for curve in curves)
+        if self.signature == signature:
+            return self.children
+        self.signature = signature
+        self.readouts = []
+        xs, ys, minima = [], [], []
+        for curve in curves:
+            if curve.histogram is not None:
+                xs.extend(self.internal_energies(curve))
+                ys.extend(curve.histogram.y)
+                positive = np.asarray(curve.histogram.y)
+                positive = positive[np.isfinite(positive) & (positive > 0)]
+                if len(positive):
+                    minima.append(float(positive.min()))
+        finite_x = np.asarray(xs, dtype=float)
+        finite_x = finite_x[np.isfinite(finite_x)]
+        maximum = float(finite_x.max()) if len(finite_x) else 1e-20
+        minimum = min(0, float(finite_x.min())) if len(finite_x) else 0
+        maximum = maximum if maximum > minimum else minimum + 1e-20
+        if self.energies is not None:
+            minimum = min(minimum, self.energies.edges[0])
+            maximum = max(maximum, self.energies.edges[-1])
+        if self.energy_range is None:
+            self.energy_range = Range1d(minimum, maximum)
+        update_reset_range(self.energy_range, minimum, maximum)
+        y_range = rate_range(ys, logarithmic)
+        if logarithmic and len(minima) > 1:
+            y_range.start = max(minima) / 1.2
+        notices, renderers, items = [], [], []
+        if self.chart is None or self.logarithmic != logarithmic:
+            self.logarithmic = logarithmic
+            self.layers = {}
+            chart = self.chart = figure(
+                title=self.title,
+                x_range=self.energy_range,
+                y_range=y_range,
+                x_axis_label="Internal energy (J)",
+                y_axis_label="Fragmentation rate (s⁻¹)",
+                y_axis_type="log" if logarithmic else "linear",
+                height=260,
+                sizing_mode="stretch_width",
+                tools="pan,wheel_zoom,box_zoom,reset,save",
+                name="pathway_rates",
+            )
+            prepare_toolbar(chart)
+            chart.xaxis.ticker = BasicTicker(desired_num_ticks=4)
+            chart.xaxis.major_label_policy = NoOverlap()
+            chart.xaxis.formatter = BasicTickFormatter(precision=1)
+            self.marker = Span(
+                dimension="height",
+                line_color="#111827",
+                line_dash="dashed",
+                visible=False,
+            )
+            chart.add_layout(self.marker)
+            self.legend = rate_legend(chart)
+            self.histograms = self.add_energy_histograms(chart)
+        chart = self.chart
+        update_reset_range(chart.y_range, y_range.start, y_range.end)
+        for _, label in self.layers.values():
+            label.visible = False
+        for curve in curves:
+            name = self.rates.names[curve.pathway_id]
+            color = self.rates.pathway_color(curve.pathway_id)
+            if curve.histogram is None:
+                notices.append(message(f"Rate curve unavailable: {name}"))
+            else:
+                if curve.pathway_id not in self.layers:
+                    x = self.internal_energies(curve)
+                    y = np.asarray(curve.histogram.y, dtype=float).copy()
+                    valid = np.isfinite(y) & (y > 0 if logarithmic else y >= 0)
+                    y[~valid] = np.nan
+                    renderer = chart.line(x, y, color=color, line_width=2)
+                    label = readout_label("fragmentation_readout", color)
+                    chart.add_layout(label)
+                    self.layers[curve.pathway_id] = renderer, label
+                renderer, label = self.layers[curve.pathway_id]
+                renderers.append(renderer)
+                items.append(LegendItem(label=name, renderers=[renderer]))
+                self.readouts.append((curve, label))
+                if not np.isfinite(renderer.data_source.data["y"]).any():
+                    notices.append(
+                        message(f"No {'positive ' if logarithmic else ''}rates: {name}")
+                    )
+        chart.renderers = [*renderers, *self.histograms]
+        self.legend.items = items
+        self.children = [chart, *notices]
+        return self.children
+
+    @staticmethod
+    def internal_energies(curve):
+        # apitofsim stores k(delta_E); E_internal = delta_E + bonding energy.
+        return np.asarray(curve.histogram.x.to("J").magnitude) + float(
+            curve.bonding_energy.to("J").magnitude
         )

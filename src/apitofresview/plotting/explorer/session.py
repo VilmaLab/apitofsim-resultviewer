@@ -1763,7 +1763,8 @@ def build_document(
         render()
 
     ui.distinguish_escapees.on_change("active", distinguish_changed)
-    ui.show_rates.on_change("active", lambda attr, old, new: update_rates())
+    for control in (ui.show_rates, ui.rate_facets):
+        control.on_change("active", lambda attr, old, new: update_rates())
     if full_tree is not None:
 
         def tree_changed(attr, old, new):

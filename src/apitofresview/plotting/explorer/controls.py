@@ -66,6 +66,7 @@ class Controls:
     detail_selection: ColumnDataSource
     summarise_motion: CheckboxGroup
     summarise_energy: CheckboxGroup
+    rate_facets: CheckboxGroup
     rate_count: Button
     show_rates: CheckboxGroup
     log_rates: CheckboxGroup
@@ -274,6 +275,8 @@ def create_controls(
     summarise_energy = checkbox("Summarise energy", True)
     summarise_energy.visible = False
     show_rates = checkbox("Fragmentation rate")
+    rate_facets = checkbox("Facet by history")
+    rate_facets.visible = tree_mode
     rate_count = Button(
         name="rate_count",
         visible=False,
@@ -354,7 +357,7 @@ def create_controls(
         ),
         group(
             "Rates",
-            column(log_rates, show_readoffs, rate_count, spacing=4),
+            column(log_rates, show_readoffs, rate_facets, rate_count, spacing=4),
             name="sidebar_rates",
         ),
         spacing=4,
@@ -563,6 +566,7 @@ def create_controls(
         detail_selection=detail_selection,
         summarise_motion=summarise_motion,
         summarise_energy=summarise_energy,
+        rate_facets=rate_facets,
         rate_count=rate_count,
         show_rates=show_rates,
         log_rates=log_rates,
@@ -631,7 +635,7 @@ def label_facets(doc, widget, labels, display):
 
 
 PATHWAY_DIALOG = """
-const [cluster, rows] = count.tags
+const [cluster, rows, groups] = count.tags
 const dialog = document.createElement("dialog")
 dialog.setAttribute("aria-label", "Pathways")
 dialog.style.cssText = "box-sizing:border-box; margin:auto; max-width:92vw; border:1px solid #cbd5e1; border-radius:8px; padding:16px; color:#1e293b; font:14px system-ui"
@@ -644,24 +648,59 @@ dialog.innerHTML = `
             <button value="cancel">Cancel</button><button value="ok">OK</button>
         </footer>
     </form>`
-const boxes = rows.map(row => {
-    const label = document.createElement("label")
-    label.style.cssText = "display:flex; align-items:center; gap:6px; padding:4px"
+const section = dialog.querySelector("section")
+const byId = new Map(rows.map(row => [row.id, row]))
+const selected = new Set(rows.filter(row => row.selected).map(row => row.id))
+const boxes = []
+function sync() {
+    for (const [box, ids] of boxes) {
+        const n = ids.filter(id => selected.has(id)).length
+        box.checked = n === ids.length
+        box.indeterminate = n > 0 && n < ids.length
+    }
+}
+function checkbox(ids) {
     const box = document.createElement("input")
     box.type = "checkbox"
-    box.checked = row.selected
+    boxes.push([box, ids])
+    box.onchange = () => {
+        for (const id of ids) box.checked ? selected.add(id) : selected.delete(id)
+        sync()
+    }
+    return box
+}
+function addPathway(parent, row) {
+    const label = document.createElement("label")
+    label.style.cssText = "display:flex; align-items:center; gap:6px; padding:4px"
+    const box = checkbox([row.id])
     const swatch = document.createElement("span")
     swatch.style.cssText = "flex:0 0 22px; border-top:3px solid"
     swatch.style.borderColor = row.color
     label.append(box, swatch, row.name)
-    dialog.querySelector("section").append(label)
-    return box
-})
+    parent.append(label)
+}
+for (const [route, ids] of groups) {
+    const branch = document.createElement("details")
+    branch.open = true
+    const summary = document.createElement("summary")
+    const group = checkbox(ids)
+    group.setAttribute("aria-label", route)
+    summary.append(group, " ", route)
+    branch.append(summary)
+    for (const id of ids) addPathway(branch, byId.get(id))
+    section.append(branch)
+}
+if (!groups.length) for (const row of rows) addPathway(section, row)
+sync()
 for (const mode of ["observed", "simulated", "all", "none"]) {
     const button = document.createElement("button")
     button.type = "button"
     button.textContent = "Select " + mode
-    button.onclick = () => boxes.forEach((box,i) => box.checked = mode === "all" || !!rows[i][mode])
+    button.onclick = () => {
+        selected.clear()
+        for (const row of rows) if (mode === "all" || row[mode]) selected.add(row.id)
+        sync()
+    }
     dialog.querySelector("div").append(button)
 }
 for (const button of dialog.querySelectorAll("button"))
@@ -669,7 +708,7 @@ for (const button of dialog.querySelectorAll("button"))
 dialog.onclose = () => {
     dialog.remove()
     if (cluster !== count.tags[0] || dialog.returnValue !== "ok") return
-    const ids = rows.filter((_,i) => boxes[i].checked).map(row => row.id)
+    const ids = rows.filter(row => selected.has(row.id)).map(row => row.id)
     bridge.text = JSON.stringify(["pathways", [cluster, ids]])
 }
 const host = document.fullscreenElement ?? document.body

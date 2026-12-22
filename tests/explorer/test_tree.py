@@ -313,18 +313,13 @@ def test_browser_tree_selection_folding_and_scope(
         assert not errors
 
 
-def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch):
-    from types import SimpleNamespace
-
+@pytest.fixture
+def tree_rates(tree_database, monkeypatch):
     import numpy as np
     from apitofsim.api import Q_, Histogram
-    from bokeh.models import Span
+    from .test_rates import CachedCurve
 
-    from apitofresview.plotting.explorer import rates
-
-    from .test_rates import CachedCurve, select, select_pathways
-
-    curve_reads, profile_reads = [], []
+    curve_reads = []
 
     def curves(run, parent, **kwargs):
         curve_reads.append(parent)
@@ -337,14 +332,59 @@ def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch)
                     Q_(np.array([1, 2, 3]) * 1e-20, "J"), np.array([1.0, 10.0, 100.0])
                 ),
             )
-            for pathway in ([7, 8] if parent == 1 else [9, 12])
+            for pathway in {1: [7, 8], 2: [9, 12], 4: [10]}[parent]
         ]
+
+    monkeypatch.setattr(tree_database, "pathway_rate_curves", curves)
+    return curve_reads
+
+
+def test_browser_rate_history_selector(tree_database, tree_rates, monkeypatch, page):
+    from playwright.sync_api import expect
+    from .test_browser import serve_explorer
+
+    frames = data.load_data(tree_database, 1, 1)
+    with serve_explorer(monkeypatch, frames, tree_database) as url:
+        page.goto(url)
+        page.get_by_label("Fragmentation rate", exact=True).check()
+        facet = page.get_by_label("Facet by history", exact=True)
+        expect(facet).not_to_be_checked()
+        facet.check()
+        page.wait_for_function("""() => Bokeh.documents[0].get_model_by_name('rate_plots')
+            .children.filter(p => p.name === 'pathway_rates' && p.inner_width > 0).length === 4""")
+        page.get_by_role("button", name="5/5 pathways selected").click()
+        dialog = page.get_by_role("dialog", name="Pathways")
+        shared = (
+            dialog.locator("label")
+            .filter(has_text="A → Leaf + Neutral")
+            .locator("input")
+        )
+        expect(shared).to_have_count(2)
+        shared.first.uncheck()
+        expect(shared.last).not_to_be_checked()
+        dialog.get_by_role("button", name="OK").click()
+        expect(page.get_by_role("button", name="4/5 pathways selected")).to_be_visible()
+        facet.uncheck()
+        page.wait_for_function("""() => Bokeh.documents[0].get_model_by_name('rate_plots')
+            .children.length === 1""")
+
+
+def test_rate_history_panels_and_collision_species(
+    tree_database, tree_rates, monkeypatch
+):
+    from types import SimpleNamespace
+    import numpy as np
+    from apitofsim.api import Q_
+    from bokeh.models import Span
+    from apitofresview.plotting.explorer import rates
+    from .test_rates import select, select_pathways
+
+    profile_reads = []
 
     def profile_inputs(**kwargs):
         profile_reads.append(kwargs["cluster_id"])
         return {}, kwargs["cluster_id"]
 
-    monkeypatch.setattr(tree_database, "pathway_rate_curves", curves)
     monkeypatch.setattr(tree_database, "collision_profile_inputs", profile_inputs)
     monkeypatch.setattr(rates, "skimmer", lambda config: None)
     monkeypatch.setattr(
@@ -361,15 +401,18 @@ def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch)
     check(doc, "Gas collision rate").active = [0]
     select(doc, "10:0:1")  # First fragmentation, before: Parent.
     check(doc, "Fragmentation rate").active = [0]
-    assert curve_reads == [1]
-    # Every realization starts at the same energy. Keep the one-bin density
-    # normalized when the inspected particle changes species.
-    density = doc.get_model_by_name("selected_energies").data_source.data
-    assert len(density["top"]) == 1
-    assert (
-        density["top"] * (density["right"] - density["left"])
-    ).sum() == pytest.approx(1)
-    assert len(doc.get_model_by_name("rate_legend").items) == 2
+    assert tree_rates == [1, 2, 4]
+    pooled = doc.get_model_by_name("pathway_rates")
+    assert len(pooled.legend[0].items) == 5
+
+    def mass(plot, name):
+        data = plot.select_one({"name": name}).data_source.data
+        return data["top"] * (data["right"] - data["left"])
+
+    np.testing.assert_allclose(mass(pooled, "all_energies"), [0.5, 0.2, 0.1, 0.2])
+    np.testing.assert_allclose(
+        mass(pooled, "selected_energies"), [1 / 3, 1 / 3, 0, 1 / 3]
+    )
     source = doc.select_one({"name": "collision_rates_source"})
     parent_rates = source.data["rate"].copy()
     main = doc.select_one({"name": "events"})
@@ -383,23 +426,32 @@ def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch)
     doc.roots[0].children[1].text = json.dumps(
         ["inspect", "10:0:2"]
     )  # Same split, after: A.
-    assert curve_reads == [1, 2]
     assert profile_reads[-1] == 2
-    np.testing.assert_array_equal(
-        doc.get_model_by_name("selected_energies").data_source.data["top"],
-        density["top"],
-    )
-    # Both branches simulate this species, but only pathway 9 occurred.
-    assert len(doc.get_model_by_name("rate_legend").items) == 2
+    assert doc.get_model_by_name("pathway_rates") is pooled
     rows = doc.get_model_by_name("rate_count").tags[1]
-    observed = [row["id"] for row in rows if row["observed"]]
-    assert observed == [9]
-    select_pathways(doc, *observed, cluster=2)
-    assert len(doc.get_model_by_name("rate_legend").items) == 1
-    select_pathways(doc, 12, cluster=2)
-    assert doc.select_one({"name": "pathway_rates"}).select_one(
-        {"type": Span}
-    ).location == pytest.approx(6e-20, abs=1e-32)
+    assert {row["id"] for row in rows if row["observed"]} == {7, 8, 9, 10}
+    facets = check(doc, "Facet by history")
+    facets.active = [0]
+    root, first, leaf, second = doc.get_model_by_name("rate_plots").children
+    assert first.title.text != second.title.text
+    assert [len(plot.legend[0].items) for plot in (root, first, leaf, second)] == [
+        2,
+        1,
+        1,
+        2,
+    ]
+    np.testing.assert_allclose(mass(first, "all_energies"), [0, 1, 0, 0])
+    np.testing.assert_allclose(mass(second, "all_energies"), [0, 0, 1, 0])
+    np.testing.assert_allclose(mass(first, "selected_energies"), [0, 1, 0, 0])
+    assert not mass(second, "selected_energies").any()
+    assert first.select_one({"type": Span}).visible
+    assert not second.select_one({"type": Span}).visible
+    select_pathways(doc, 12)
+    assert len(second.legend[0].items) == 1
+    assert not first.legend[0].items
+    facets.active = []
+    assert doc.get_model_by_name("pathway_rates") is pooled
+    assert pooled.select_one({"type": Span}).location == pytest.approx(6e-20, abs=1e-32)
     assert doc.select_one({"name": "collision_rates_source"}) is source
     np.testing.assert_allclose(source.data["rate"], 4)
     main = doc.select_one({"name": "events"})
@@ -410,12 +462,12 @@ def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch)
     )
     assert highlight.data == before_highlight
     doc.roots[0].children[1].text = json.dumps(["inspect", "10:0:1"])
-    assert curve_reads == [1, 2]  # Cached separately for each species.
+    assert tree_rates == [1, 2, 4]
     assert profile_reads == [1, 2]
     np.testing.assert_allclose(source.data["rate"], parent_rates)
-    assert len(doc.get_model_by_name("rate_legend").items) == 2
+    assert len(doc.get_model_by_name("rate_legend").items) == 1
     doc.roots[0].children[1].text = json.dumps(["inspect", "10:0:2"])
-    assert doc.get_model_by_name("rate_count").label == "1/2 pathways selected"
+    assert doc.get_model_by_name("rate_count").label == "1/5 pathways selected"
 
 
 def test_empty_tree_run(tree_database):

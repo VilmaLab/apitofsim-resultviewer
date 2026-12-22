@@ -134,10 +134,29 @@ class ExecutionTree:
             orient="row",
         )
 
+    @cached_property
+    def node_routes(self):
+        """Full pathway history leading to each persisted particle."""
+        routes = {}
+
+        def visit(result, node, route):
+            key = result, node
+            routes[key] = route
+            for _, pid, dest in self.outgoing.get(key, ()):
+                if dest is not None:
+                    name = self.pathways[pid]
+                    visit(result, dest, f"{route} / {name}" if route else name)
+
+        for result, node in self.nodes:
+            if node == 0:
+                visit(result, node, "")
+        return routes
+
     def branches(self):
         """Return branch labels and leaf keys; repeated species stay separate."""
 
-        def node(result, index, label, route):
+        def node(result, index, label):
+            route = self.node_routes[result, index]
             key = self.node_key(result, index)
             species = self.species[self.nodes[result, index]]
             children = [
@@ -149,12 +168,13 @@ class ExecutionTree:
             ]
             for transition, pathway, dest in self.outgoing.get((result, index), ()):
                 name = self.pathways[pathway]
-                path = f"{route} / {name}" if route else name
-                children.append(
-                    (f"{result}:stop:{transition}", f"{path} · Stop", [])
-                    if dest is None
-                    else node(result, dest, name, path)
-                )
+                if dest is None:
+                    path = f"{route} / {name}" if route else name
+                    children.append(
+                        (f"{result}:stop:{transition}", f"{path} · Stop", [])
+                    )
+                else:
+                    children.append(node(result, dest, name))
             if f"{result}:incomplete:{index}" in self.incomplete:
                 children.append(
                     (f"{result}:incomplete:{index}", f"{route} · Incomplete", [])
@@ -162,9 +182,7 @@ class ExecutionTree:
             return key, label, children
 
         roots = [
-            node(r, n, self.species[c], "")
-            for (r, n), c in self.nodes.items()
-            if n == 0
+            node(r, n, self.species[c]) for (r, n), c in self.nodes.items() if n == 0
         ]
         if len(roots) == 1:
             _, label, children = roots[0]

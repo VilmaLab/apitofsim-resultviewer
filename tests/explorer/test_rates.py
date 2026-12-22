@@ -201,6 +201,7 @@ def test_energy_summary_and_missing():
 def test_rate_selection_modes_and_layout(rate_doc):
     doc, db = rate_doc
     show = check(doc, "Fragmentation rate")
+    assert not check(doc, "Facet by history").visible
     assert show.visible and not show.active and not db.reads
     main = doc.select_one({"name": "events"})
     main.x_range.start, main.x_range.end = 1, 2

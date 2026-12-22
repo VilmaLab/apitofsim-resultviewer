@@ -646,6 +646,8 @@ def build_document(
             return
         if action == "clear":
             set_selection(None, None)
+        elif action == "pathways":
+            rates.select_pathways(*event)
         elif action == "choose":
             for event_id, rid in state["candidates"].items():
                 if str(event_id) == event:
@@ -1768,8 +1770,6 @@ def build_document(
         rates.update_rate_annotations()
 
     ui.show_readoffs.on_change("active", readouts_changed)
-    ui.rate_pathways.on_change("value", rates.change_preset)
-    ui.rate_pathways.on_change("tags", rates.commit_custom)
     ui.show_cdf.on_change("active", cdf_changed)
     if doc.session_context is not None:
         ui.center_plots.children = [

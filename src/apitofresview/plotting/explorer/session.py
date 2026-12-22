@@ -201,11 +201,22 @@ def build_document(
         .sort()
         .to_list()
     )
+    simulated_pathways = (
+        pathways.filter(pl.col("simulated")) if pathway_mode else pathways
+    )
+    pathway_ids = simulated_pathways["pathway_id"].to_list() if pathway_mode else []
+    selector_names = (
+        simulated_pathways["pathway"].to_list() if pathway_mode else fate_names
+    )
+    color_names = set(fragmentation_names) | (
+        {"Incomplete"} if tree else set(fate_names)
+    )
+    if pathway_mode:
+        color_names.update(selector_names)
     fate_colors = _pathway_colors(
-        sorted(
-            set(fragmentation_names) | ({"Incomplete"} if tree else set(fate_names))
-        ),
+        color_names,
         "Escape" if tree else escape_name,
+        additional=pathways["pathway"],
     )
     if tree:
         for key, count in fate_counts.items():
@@ -232,13 +243,6 @@ def build_document(
         if name not in facet_names and " → " in name and " + " not in name:
             facet_names[name] = f"→ {name.split(' → ')[-1]}"
 
-    simulated_pathways = (
-        pathways.filter(pl.col("simulated")) if pathway_mode else pathways
-    )
-    pathway_ids = simulated_pathways["pathway_id"].to_list() if pathway_mode else []
-    selector_names = (
-        simulated_pathways["pathway"].to_list() if pathway_mode else fate_names
-    )
     selector_counts = (
         {
             name: realizations.filter(pl.col("simulated_pathway_id") == pid).height
@@ -247,12 +251,6 @@ def build_document(
         if pathway_mode
         else fate_counts
     )
-    if pathway_mode:
-        fate_colors.update(
-            _pathway_colors(
-                sorted(set(selector_names) | set(fragmentation_names)), escape_name
-            )
-        )
     state = {
         "selected": None,
         "event": None,

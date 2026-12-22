@@ -69,11 +69,13 @@ EVENT_TOOLTIP = """
 """
 
 
-def _pathway_colors(names, escaped):
+def _pathway_colors(names, escaped, *, additional=()):
+    names = set(names)
     unresolved = {"Ambiguous", "Incomplete"}
-    fragmented = sorted(
-        name for name in names if name != escaped and name not in unresolved
-    )
+    fragmented = sorted(names - unresolved - {escaped})
+    # Assign rate-only pathways last so they cannot shift the colors of the
+    # pathways shown in the sidebar, event markers and cumulative plots.
+    fragmented.extend(sorted(set(additional) - names))
     return {
         **{
             name: PATHWAY_COLORS[i % len(PATHWAY_COLORS)]

@@ -14,6 +14,7 @@ from bokeh.models import (
     ColumnDataSource,
     CustomJS,
     Div,
+    FixedTicker,
     InlineStyleSheet,
     Label,
     Legend,
@@ -374,21 +375,32 @@ class RateViews:
         data = self.energies
         if data is None:
             return []
-        chart.extra_y_ranges["density"] = Range1d(0, data.peak * 1.05)
-        chart.extra_y_scales["density"] = LinearScale()
+        # Compare individual realizations on a fixed scale while letting the
+        # pooled distribution fill the frame independently.
+        for key, peak in (
+            ("density", data.peak * 1.05),
+            ("pooled_density", data.pooled.max()),
+        ):
+            chart.extra_y_ranges[key] = Range1d(0, peak)
+            chart.extra_y_scales[key] = LinearScale()
         chart.add_layout(
             LinearAxis(
                 y_range_name="density",
-                axis_label="Probability density (J⁻¹)",
-                ticker=BasicTicker(desired_num_ticks=4),
-                formatter=BasicTickFormatter(precision=1),
+                axis_label="Probability density",
+                ticker=FixedTicker(ticks=[]),
             ),
             "right",
         )
         bars = []
-        for name, density, color, alpha in (
-            ("all_energies", data.pooled, "black", 0.09),
-            ("selected_energies", np.zeros_like(data.pooled), "#2563eb", 0.22),
+        for name, key, density, color, alpha in (
+            ("all_energies", "pooled_density", data.pooled, "black", 0.09),
+            (
+                "selected_energies",
+                "density",
+                np.zeros_like(data.pooled),
+                "#2563eb",
+                0.22,
+            ),
         ):
             bars.append(
                 chart.quad(
@@ -401,7 +413,7 @@ class RateViews:
                     fill_alpha=alpha,
                     line_color=None,
                     level="underlay",
-                    y_range_name="density",
+                    y_range_name=key,
                 )
             )
         self.energy_member = None

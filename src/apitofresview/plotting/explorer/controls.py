@@ -67,16 +67,12 @@ class Controls:
     detail_selection: ColumnDataSource
     summarise_motion: CheckboxGroup
     summarise_energy: CheckboxGroup
+    rate_pathways: Select
+    rate_count: Button
     show_rates: CheckboxGroup
-    share_rates: CheckboxGroup
-    all_pathways: CheckboxGroup
     log_rates: CheckboxGroup
     show_readoffs: CheckboxGroup
-    detail_log_rates: CheckboxGroup
-    detail_show_readoffs: CheckboxGroup
-    rate_separator: Div
     collision_rates: CheckboxGroup
-    rate_controls: Column
     rate_plots: Column
     detail_bridge: Div
     fullscreen_state: Div
@@ -280,49 +276,36 @@ def create_controls(
     summarise_motion.visible = False
     summarise_energy = checkbox("Summarise energy", True)
     summarise_energy.visible = False
-    show_rates = checkbox("Show rate constants")
-    show_rates.visible = False
-    share_rates = checkbox("Share plot", True)
-    all_pathways = checkbox("Show all pathways")
+    show_rates = checkbox("Fragmentation rate")
+    rate_pathways = Select(
+        title="Pathways",
+        options=["Observed", "Simulated", "All", "Custom"],
+        value="Simulated",
+        name="rate_pathways",
+        sizing_mode="stretch_width",
+        visible=False,
+    )
+    rate_count = Button(
+        name="rate_count",
+        visible=False,
+        sizing_mode="stretch_width",
+        margin=0,
+        stylesheets=[
+            InlineStyleSheet(css=".bk-btn { white-space: normal; font-size: 9pt; }")
+        ],
+    )
+    edit = CustomJS(
+        args=dict(picker=rate_pathways, count=rate_count), code=PATHWAY_DIALOG
+    )
+    rate_pathways.js_on_change("value", edit)
+    rate_count.js_on_click(edit)
     log_rates = checkbox("Logarithmic rates", True)
     log_rates.name = "log_rates"
     show_readoffs = checkbox("Show readoff values", True)
     show_readoffs.name = "show_readoffs"
-    detail_log_rates = checkbox("Logarithmic rates", True)
-    detail_log_rates.name = "detail_log_rates"
-    detail_show_readoffs = checkbox("Show readoff values", True)
-    detail_show_readoffs.name = "detail_show_readoffs"
-    rate_separator = Div(
-        height=1,
-        sizing_mode="stretch_width",
-        visible=False,
-        margin=(8, 0),
-        styles={"border-top": "1px solid #cbd5e1"},
-        html_attributes={"role": "separator"},
-        name="rate_separator",
-    )
     collision_rates = checkbox("Gas collision rate")
-    rate_plots = column(Div(), sizing_mode="stretch_width", name="rate_plots")
-    rate_controls = column(
-        rate_separator,
-        row(
-            group(
-                "Rates",
-                column(detail_log_rates, detail_show_readoffs, spacing=4),
-                name="detail_rates",
-            ),
-            group(
-                "Pathways",
-                column(share_rates, all_pathways, spacing=4),
-                name="detail_pathways",
-            ),
-            sizing_mode="stretch_width",
-            spacing=8,
-            name="detail_rate_groups",
-        ),
-        rate_plots,
-        sizing_mode="stretch_width",
-        visible=False,
+    rate_plots = column(
+        Div(), sizing_mode="stretch_width", name="rate_plots", visible=False
     )
     detail_bridge = Div(text="", visible=False)
     fullscreen_state = Div(text="normal", visible=False)
@@ -361,6 +344,7 @@ def create_controls(
                         show_population,
                         show_cdf,
                         show_bars,
+                        show_rates,
                         spacing=4,
                     ),
                 ),
@@ -383,7 +367,9 @@ def create_controls(
             ),
         ),
         group(
-            "Rates", column(log_rates, show_readoffs, spacing=4), name="sidebar_rates"
+            "Rates",
+            column(log_rates, show_readoffs, rate_pathways, rate_count, spacing=4),
+            name="sidebar_rates",
         ),
         spacing=4,
         css_classes=["explorer-controls"],
@@ -393,8 +379,6 @@ def create_controls(
         details,
         summarise_motion,
         summarise_energy,
-        show_rates,
-        rate_controls,
         css_classes=["explorer-details"],
         visible=False,
         stylesheets=[InlineStyleSheet(css=CONTENT_CSS)],
@@ -444,6 +428,7 @@ def create_controls(
         counts,
         quality,
         center_plots,
+        rate_plots,
         selector,
         sizing_mode="stretch_width",
         spacing=2,
@@ -593,16 +578,12 @@ def create_controls(
         detail_selection=detail_selection,
         summarise_motion=summarise_motion,
         summarise_energy=summarise_energy,
+        rate_pathways=rate_pathways,
+        rate_count=rate_count,
         show_rates=show_rates,
-        share_rates=share_rates,
-        all_pathways=all_pathways,
         log_rates=log_rates,
         show_readoffs=show_readoffs,
-        detail_log_rates=detail_log_rates,
-        detail_show_readoffs=detail_show_readoffs,
-        rate_separator=rate_separator,
         collision_rates=collision_rates,
-        rate_controls=rate_controls,
         rate_plots=rate_plots,
         detail_bridge=detail_bridge,
         fullscreen_state=fullscreen_state,
@@ -663,3 +644,50 @@ def label_facets(doc, widget, labels, display):
     )
     doc.js_on_event(DocumentReady, callback)
     widget.js_on_change("labels", callback)
+
+
+PATHWAY_DIALOG = """
+if (picker.value !== "Custom") return
+const [cluster, previous, rows] = count.tags
+const dialog = document.createElement("dialog")
+dialog.setAttribute("aria-label", "Pathways")
+dialog.style.cssText = "box-sizing:border-box; margin:auto; max-width:92vw; border:1px solid #cbd5e1; border-radius:8px; padding:16px; color:#1e293b; font:14px system-ui"
+dialog.innerHTML = `
+    <form method="dialog" style="display:grid; grid-template-columns:minmax(0,1fr); gap:12px">
+        <strong>Pathways</strong>
+        <div style="display:flex; gap:6px; flex-wrap:wrap"></div>
+        <section style="max-height:50vh; overflow:auto; overflow-wrap:anywhere"></section>
+        <footer style="display:flex; justify-content:end; gap:8px">
+            <button value="cancel">Cancel</button><button value="ok">OK</button>
+        </footer>
+    </form>`
+const boxes = rows.map(row => {
+    const label = document.createElement("label")
+    label.style.cssText = "display:flex; align-items:center; gap:6px; padding:4px"
+    const box = document.createElement("input")
+    box.type = "checkbox"
+    box.checked = row.selected
+    label.append(box, row.name)
+    dialog.querySelector("section").append(label)
+    return box
+})
+for (const mode of ["observed", "simulated", "all", "none"]) {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.textContent = "Select " + mode
+    button.onclick = () => boxes.forEach((box,i) => box.checked = mode === "all" || !!rows[i][mode])
+    dialog.querySelector("div").append(button)
+}
+for (const button of dialog.querySelectorAll("button"))
+    button.style.cssText = "cursor:pointer; padding:5px 9px; border:1px solid #94a3b8; border-radius:4px; background:#f1f5f9; color:#1e293b"
+dialog.onclose = () => {
+    dialog.remove()
+    if (cluster !== count.tags[0]) return
+    if (dialog.returnValue === "ok")
+        picker.tags = [cluster, rows.filter((_,i) => boxes[i].checked).map(row => row.id)]
+    else picker.value = previous
+}
+const host = document.fullscreenElement ?? document.body
+host.append(dialog)
+dialog.showModal()
+"""

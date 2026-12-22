@@ -436,6 +436,39 @@ def test_live_rate_selection_and_layout(monkeypatch, page, width, tmp_path):
         page.wait_for_function(
             "() => window.Bokeh?.documents[0]?.get_model_by_name('events')?.inner_width > 0"
         )
+        page.get_by_label("Fragmentation rate", exact=True).check()
+        picker = page.locator("select").filter(
+            has=page.locator('option[value="Simulated"]')
+        )
+        expect(picker).to_have_value("Simulated")
+        picker.select_option("Custom")
+        dialog = page.get_by_role("dialog", name="Pathways")
+        boxes = dialog.get_by_role("checkbox")
+        expect(boxes).to_have_count(2)
+        for mode, n in [("none", 0), ("simulated", 1), ("observed", 1), ("all", 2)]:
+            dialog.get_by_role("button", name=f"Select {mode}").click()
+            expect(dialog.locator("input:checked")).to_have_count(n)
+        page.keyboard.press("Escape")
+        expect(picker).to_have_value("Simulated")
+        picker.select_option("Custom")
+        boxes.last.check()
+        dialog.get_by_role("button", name="OK").click()
+        indicator = page.get_by_role("button", name="2 of 2 pathways selected")
+        indicator.click()
+        expect(boxes.last).to_be_checked()
+        dialog.get_by_role("button", name="Cancel").click()
+        indicator.click()
+        dialog.get_by_role("button", name="Select none").click()
+        dialog.get_by_role("button", name="OK").click()
+        expect(page.get_by_text("No rate pathways to display.")).to_be_visible()
+        page.get_by_role("button", name="0 of 2 pathways selected").click()
+        expect(dialog.locator("input:checked")).to_have_count(0)
+        dialog.get_by_role("button", name="Select all").click()
+        dialog.get_by_role("button", name="OK").click()
+        expect(indicator).to_be_visible()
+        page.wait_for_function(
+            "() => Bokeh.documents[0].get_model_by_name('pathway_rates')?.renderers.length === 2"
+        )
         initial = page.evaluate("""() => {
             const plot = Bokeh.documents[0].get_model_by_name('events');
             plot.x_range.start = 1; plot.x_range.end = 2;
@@ -444,35 +477,9 @@ def test_live_rate_selection_and_layout(monkeypatch, page, width, tmp_path):
             return plot.id;
         }""")
         expect(page.get_by_text("Internal energy (J)", exact=True)).to_be_visible()
-        separator = page.get_by_role("separator")
-        expect(separator).to_be_hidden()
-        page.get_by_text("Show rate constants", exact=True).click()
-        expect(separator).to_be_visible()
-        assert separator.evaluate("el => el.getBoundingClientRect().width") > 100
-        assert (
-            separator.bounding_box()["y"]
-            > page.get_by_text("Show rate constants", exact=True).bounding_box()["y"]
-        )
         page.wait_for_function("""() => {
             const doc = Bokeh.documents[0];
-            const rect = name => Bokeh.index.find_one(doc.get_model_by_name(name)).el.getBoundingClientRect();
-            const rates = rect('detail_rates'), pathways = rect('detail_pathways');
-            return rates.width > 0 && pathways.left >= rates.right && Math.abs(rates.top - pathways.top) < 1;
-        }""")
-        for expected in ([], [0]):
-            page.get_by_text("Show readoff values", exact=True).filter(
-                visible=True
-            ).click()
-            page.wait_for_function(
-                """expected => {
-                const doc = Bokeh.documents[0];
-                return JSON.stringify(doc.get_model_by_name('show_readoffs').active) === JSON.stringify(expected);
-            }""",
-                arg=expected,
-            )
-        page.wait_for_function("""() => {
-            const doc = Bokeh.documents[0];
-            return doc.get_model_by_name('details_layout').active === 2 &&
+            return doc.get_model_by_name('details_layout').active === 0 &&
                 doc.get_model_by_name('rate_plots').children[0]?.inner_width > 0;
         }""")
         page.wait_for_function("""() => {
@@ -493,10 +500,6 @@ def test_live_rate_selection_and_layout(monkeypatch, page, width, tmp_path):
             }""",
                 arg=show,
             )
-        page.get_by_text("Show all pathways", exact=True).click()
-        page.wait_for_function(
-            "() => Bokeh.documents[0].get_model_by_name('rate_plots').children[0].renderers.length === 2"
-        )
         for viewport in (width, 1920 if width == 640 else 640, width):
             page.set_viewport_size({"width": viewport, "height": 900})
             page.wait_for_function("""() => {
@@ -504,7 +507,8 @@ def test_live_rate_selection_and_layout(monkeypatch, page, width, tmp_path):
                 const plot = doc.get_model_by_name('rate_plots').children[0];
                 const legend = doc.get_model_by_name('rate_plots').children.find(m => m.name === 'rate_legend');
                 const rect = model => Bokeh.index.find_one(model)?.el.getBoundingClientRect();
-                return rect(legend)?.top >= rect(plot)?.bottom && plot.height === 260;
+                return rect(legend)?.top >= rect(plot)?.bottom && plot.height === 260 &&
+                    rect(plot)?.top >= rect(doc.get_model_by_name('explorer_plots'))?.bottom - 1;
             }""")
             assert_horizontal_fit(page)
         page.evaluate("""() => {
@@ -519,23 +523,13 @@ def test_live_rate_selection_and_layout(monkeypatch, page, width, tmp_path):
             const plot = Bokeh.documents[0].get_model_by_name('rate_plots').children[0];
             return plot.center.some(m => m.type === 'Span' && Math.abs(m.location - 5e-20) < 1e-30);
         }""")
-        page.get_by_text("Share plot", exact=True).click()
-        page.wait_for_function("""() => {
-            const plots = Bokeh.documents[0].get_model_by_name('rate_plots').children.filter(m => m.name === 'pathway_rates');
-            return plots.length === 2 && plots.every(p => p.inner_width > 0) && plots[0].x_range === plots[1].x_range;
-        }""")
         assert page.evaluate("""() => {
             const plot = Bokeh.documents[0].get_model_by_name('events');
             return [plot.id, plot.x_range.start, plot.x_range.end];
         }""") == [initial, 1, 2]
         page.screenshot(path=str(tmp_path / f"rates-{width}.png"), full_page=True)
-        page.get_by_role("button", name="Right sidebar", exact=True).click()
-        expect(page.get_by_text("Share plot", exact=True)).not_to_be_visible()
         page.get_by_role("button", name="Bottom", exact=True).click()
-        page.get_by_text("Show rate constants", exact=True).click()
-        page.wait_for_function(
-            "() => Bokeh.documents[0].get_model_by_name('details_layout').active === 1"
-        )
+        expect(page.get_by_label("Fragmentation rate", exact=True)).to_be_checked()
 
 
 @pytest.mark.parametrize("width", [640, 1280])

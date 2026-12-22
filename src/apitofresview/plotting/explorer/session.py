@@ -351,13 +351,13 @@ def build_document(
         experiment,
         cluster,
         pathways,
-        fate_names,
+        realizations,
+        events,
         fate_colors,
         ui,
-        pathway_mode=pathway_mode,
         tree=tree,
     )
-    rate_selection = (chosen, None)
+    rate_event = None
     collision_coordinates = None
     collision_panels = []
     sidebar_layout = None
@@ -418,8 +418,6 @@ def build_document(
         panels = ui.panels.fit(full)
         left_open, right_open = panels.left, panels.right
         mode = panels.placement
-        if mode == "sidebar":
-            ui.show_rates.active = []
         bottom = right_open and mode == "bottom"
         geometry = (full, left_open, right_open, mode)
         if geometry == sidebar_layout:
@@ -588,11 +586,7 @@ def build_document(
             show_history_page(selected, selected_events)
 
     def update_rates(*, refit_collision=False):
-        ui.rate_controls.visible = ui.show_rates.visible and enabled(ui.show_rates)
-        ui.rate_separator.visible = ui.rate_controls.visible
-        ui.detail_log_rates.disabled = not ui.rate_controls.visible
-        ui.detail_show_readoffs.disabled = not ui.rate_controls.visible
-        rates.update(*rate_selection, refit_collision=refit_collision)
+        rates.update(rate_event, refit_collision=refit_collision)
         if not state["updating"] and current_collision_panels() != collision_panels:
             sync_collision_panels()
 
@@ -600,7 +594,7 @@ def build_document(
         return list(rates.collision.children) if rates.collision.visible else []
 
     def update_selection(*, refit_collision=False):
-        nonlocal rate_selection
+        nonlocal rate_event
         selected, selected_events = selected_history()
         selected_event = (
             selected_events.filter(pl.col("id") == state["event"])
@@ -623,12 +617,8 @@ def build_document(
             state["candidates"]
         )
         ui.summarise_energy.visible = ui.summarise_motion.visible
-        ui.show_rates.visible = not selected.is_empty()
-        rate_selection = (
-            selected,
-            selected_event.row(0, named=True)
-            if not selected_event.is_empty()
-            else None,
+        rate_event = (
+            selected_event.row(0, named=True) if not selected_event.is_empty() else None
         )
         update_rates(refit_collision=refit_collision)
         state["hidden_collision"] = None
@@ -1696,12 +1686,6 @@ def build_document(
     ui.summarise_motion.on_change("active", detail_format_changed)
     ui.summarise_energy.on_change("active", detail_format_changed)
 
-    def show_rates_changed(attr, old, new):
-        full = ui.fullscreen_state.text == "full"
-        if new and ui.panels.mode(full).placement == "sidebar":
-            layout_changed("right")
-        update_rates()
-
     def insert_collision_panels(panels):
         # Direct siblings let Bokeh align all frames to the widest axis labels.
         index = next(
@@ -1752,7 +1736,7 @@ def build_document(
         render()
 
     ui.distinguish_escapees.on_change("active", distinguish_changed)
-    ui.show_rates.on_change("active", show_rates_changed)
+    ui.show_rates.on_change("active", lambda attr, old, new: update_rates())
     if full_tree is not None:
 
         def tree_changed(attr, old, new):
@@ -1784,22 +1768,8 @@ def build_document(
         rates.update_rate_annotations()
 
     ui.show_readoffs.on_change("active", readouts_changed)
-    for sidebar, detail in (
-        (ui.log_rates, ui.detail_log_rates),
-        (ui.show_readoffs, ui.detail_show_readoffs),
-    ):
-        sidebar.on_change(
-            "active",
-            lambda attr, old, new, detail=detail: setattr(detail, "active", list(new)),
-        )
-        detail.on_change(
-            "active",
-            lambda attr, old, new, sidebar=sidebar: setattr(
-                sidebar, "active", list(new)
-            ),
-        )
-    for widget in (ui.share_rates, ui.all_pathways):
-        widget.on_change("active", lambda attr, old, new: update_rates())
+    ui.rate_pathways.on_change("value", rates.change_preset)
+    ui.rate_pathways.on_change("tags", rates.commit_custom)
     ui.show_cdf.on_change("active", cdf_changed)
     if doc.session_context is not None:
         ui.center_plots.children = [

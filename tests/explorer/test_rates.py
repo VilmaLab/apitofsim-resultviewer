@@ -127,7 +127,7 @@ def rate_doc(monkeypatch):
     return doc, db
 
 
-def test_lazy_energy_densities_share_bins_and_fixed_scale(monkeypatch):
+def test_lazy_energy_densities_share_bins_with_independent_scales(monkeypatch):
     monkeypatch.setattr(session, "load_data", lambda *args: rate_frames())
     db = EnergyDatabase()
     doc = Document()
@@ -142,8 +142,18 @@ def test_lazy_energy_densities_share_bins_and_fixed_scale(monkeypatch):
     assert bounds.start == 0
     assert bounds.end == pytest.approx(1.05 / 3e-20)
     assert chart.x_range.end >= 8e-20
-    pooled = doc.get_model_by_name("all_energies").data_source
-    selected = doc.get_model_by_name("selected_energies").data_source
+    axis = chart.right[0]
+    assert axis.axis_label == "Probability density"
+    assert axis.ticker.ticks == []
+    pooled_bars = doc.get_model_by_name("all_energies")
+    selected_bars = doc.get_model_by_name("selected_energies")
+    assert selected_bars.y_range_name == "density"
+    assert isinstance(chart.extra_y_scales[pooled_bars.y_range_name], LinearScale)
+    pooled_bounds = chart.extra_y_ranges[pooled_bars.y_range_name]
+    pooled = pooled_bars.data_source
+    selected = selected_bars.data_source
+    assert pooled_bounds.start == 0
+    assert pooled_bounds.end == max(pooled.data["top"]) < bounds.end
     for source in (pooled, selected):
         np.testing.assert_allclose(source.data["left"], [2e-20, 5e-20])
         np.testing.assert_allclose(source.data["right"], [5e-20, 8e-20])

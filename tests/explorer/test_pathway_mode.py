@@ -1,5 +1,7 @@
 """Independent pathway cohorts retain their own outcomes and denominators."""
 
+from copy import deepcopy
+
 import polars as pl
 import pytest
 from bokeh.document import Document
@@ -117,28 +119,37 @@ def test_pathway_probabilities_colors_and_simple_presentation(pathway_doc):
 class IndependentRateDatabase(RateDatabase):
     def pathway_rate_curves(self, *args, **kwargs):
         curves = super().pathway_rate_curves(*args, **kwargs)
+        curves.append(deepcopy(curves[-1]))
+        curves[-1].pathway_id = 9
         for curve in curves:
-            curve.participating = curve.pathway_id == (
-                7 if kwargs["result_id"] == 10 else 8
-            )
-        return curves
+            curve.participating = curve.pathway_id == kwargs["result_id"] - 3
+            if curve.participating:
+                curve.bonding_energy *= 2
+        return [c for c in curves if kwargs["all_pathways"] or c.participating]
 
 
-def test_rates_follow_simulated_pathway_even_when_all_escape(monkeypatch):
-    monkeypatch.setattr(session, "load_data", lambda *args: pathway_cohort())
+def test_rates_include_all_simulated_pathways_even_when_all_escape(monkeypatch):
+    members, events, pathways, regions = pathway_cohort()
+    pathways = pathways.with_columns(pl.Series("rate_result_id", [10, 11, 12, None]))
+    monkeypatch.setattr(
+        session, "load_data", lambda *args: (members, events, pathways, regions)
+    )
     db = IndependentRateDatabase()
     doc = Document()
     build_document(db, doc, 2, 1)
-    checkbox(doc, "Show rate constants").active = [0]
+    checkbox(doc, "Fragmentation rate").active = [0]
+    rate = doc.get_model_by_name("pathway_rates")
+    assert len(rate.renderers) == 3
     points(charts(doc, "events")[0]).selected.indices = [0]
-    first = list(doc.select({"name": "pathway_rates"}))[0].renderers[0].glyph.line_color
     points(charts(doc, "events")[1]).selected.indices = [0]
-    rate = list(doc.select({"name": "pathway_rates"}))[0]
+    assert doc.get_model_by_name("pathway_rates") is rate
+    assert len(rate.renderers) == 3
+    assert db.reads == [(2, 1, 10, True), (2, 1, 11, False), (2, 1, 12, False)]
+    assert rate.renderers[1].data_source.data["x"][0] == pytest.approx(
+        17e-20, abs=1e-32
+    )
+    doc.get_model_by_name("rate_pathways").value = "Observed"
     assert len(rate.renderers) == 1
-    assert rate.renderers[0].glyph.line_color != first
-    assert db.reads[-1][2] == 11
-    checkbox(doc, "Show all pathways").active = [0]
-    assert len(list(doc.select({"name": "pathway_rates"}))[0].renderers) == 2
 
 
 def test_recorded_pathways_without_histories_remain_visible(monkeypatch):

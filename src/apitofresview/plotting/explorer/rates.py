@@ -43,7 +43,7 @@ def rate_range(values, logarithmic):
     return Range1d(0, hi * 1.05 if hi else 1)
 
 
-def rate_legend(entries):
+def rate_legend(entries, buttons):
     styles = InlineStyleSheet(
         css="""
         .bk-btn { font-size: 9pt; white-space: normal; overflow-wrap: anywhere; text-align: start; }
@@ -54,8 +54,9 @@ def rate_legend(entries):
         .bk-btn:not(.bk-active) { opacity: 0.6; }
     """
     )
-    buttons = []
     for name, color, renderer in entries:
+        if renderer in buttons:
+            continue
         button = Toggle(
             label=name,
             active=True,
@@ -71,9 +72,9 @@ def rate_legend(entries):
         )
         button.js_link("active", renderer, "visible")
         renderer.syncable = False
-        buttons.append(button)
+        buttons[renderer] = button
     return row(
-        *buttons,
+        *(buttons[renderer] for _, _, renderer in entries),
         sizing_mode="stretch_width",
         spacing=4,
         styles={"flex-wrap": "wrap"},
@@ -122,23 +123,35 @@ class RateViews:
         run,
         cluster,
         pathways,
-        fate_names,
+        realizations,
+        events,
         colors,
         ui,
         *,
-        pathway_mode=False,
         tree=None,
     ):
         self.db, self.run, self.cluster, self.ui = db, run, cluster, ui
-        self.pathway_mode = pathway_mode
         self.tree = tree
         self.names = dict(pathways.select("pathway_id", "pathway").iter_rows())
-        self.default_names = set(fate_names)
+        self.observed = set(
+            events.filter(pl.col("type") == "fragmentation")["pathway_id"].drop_nulls()
+        )
+        self.results = realizations["experiment_result_id"].unique().sort().to_list()
+        self.single_results = {}
+        if "rate_result_id" in pathways.columns:
+            self.single_results = dict(
+                pathways.filter(pl.col("simulated"))
+                .select("pathway_id", "rate_result_id")
+                .iter_rows()
+            )
+        self.mode = ui.rate_pathways.value
+        self.custom = {}
+        self.chart = None
         self.colors = dict(colors)
         self.curve_cache = {}
         self.profile_cache = {}
         self.signature = None
-        self.markers = []
+        self.marker = None
         self.readouts = []
         self.energy_range = None
         self.current_cluster = cluster
@@ -155,18 +168,114 @@ class RateViews:
         self.collision_notice = message("")
         self.event = None
 
-    def curves(self, result):
-        key = (result, self.current_cluster)
-        if key not in self.curve_cache:
+    def curves(self):
+        parent = self.current_cluster
+        if parent not in self.curve_cache:
             try:
-                self.curve_cache[key] = self.db.pathway_rate_curves(
-                    self.run, self.current_cluster, result_id=result, all_pathways=True
-                )
+                self.curve_cache[parent] = self.load_curves(parent)
             except (ValueError, RuntimeError, AttributeError) as exc:
-                self.curve_cache[key] = str(exc)
-        return self.curve_cache[key]
+                self.curve_cache[parent] = str(exc)
+        return self.curve_cache[parent]
 
-    def update(self, selected, event, *, refit_collision=False):
+    def load_curves(self, parent):
+        results = self.results
+        if self.tree:
+            results = sorted(
+                {
+                    r
+                    for (r, _), cluster in self.tree.nodes.items()
+                    if cluster == parent and r in self.results
+                }
+            )
+        elif self.single_results:
+            results = list(self.single_results.values())
+        curves = {}
+        simulated = set()
+        # Read all outgoing curves once. Each independent simulation can
+        # override its own pathway's bonding energy, even with no histories.
+        for index, result in enumerate(results or [None]):
+            for curve in self.db.pathway_rate_curves(
+                self.run, parent, result_id=result, all_pathways=index == 0
+            ):
+                if curve.participating:
+                    simulated.add(curve.pathway_id)
+                    curves[curve.pathway_id] = curve
+                else:
+                    curves.setdefault(curve.pathway_id, curve)
+        if self.tree:
+            simulated = {
+                pid
+                for (r, _), (node, pid, _) in self.tree.transitions.items()
+                if self.tree.nodes[r, node] == parent
+            }
+        return curves, simulated
+
+    def change_preset(self, attr, old, new):
+        if new == "Custom":
+            return
+        self.mode = new
+        self.ui.rate_pathways.tags = []
+        self.update_pathways()
+
+    def commit_custom(self, attr, old, new):
+        if not new or new[0] != self.current_cluster:
+            return
+        self.mode = "Custom"
+        self.custom[self.current_cluster] = set(new[1])
+        self.update_pathways()
+
+    def update_pathways(self):
+        ui = self.ui
+        ui.rate_plots.visible = enabled(ui.show_rates)
+        if not ui.rate_plots.visible:
+            ui.rate_pathways.visible = ui.rate_count.visible = False
+            return
+        data = self.curves()
+        if isinstance(data, str):
+            ui.rate_pathways.visible = ui.rate_count.visible = False
+            if self.signature != data:
+                self.signature = data
+                self.marker, self.readouts = None, []
+                ui.rate_plots.children = [message(f"Rate curves unavailable: {data}")]
+            return
+        curves, simulated = data
+        selected = {
+            "All": curves.keys(),
+            "Simulated": simulated,
+            "Observed": self.observed,
+            "Custom": self.custom.get(self.current_cluster, simulated),
+        }[self.mode] & curves.keys()
+        ui.rate_pathways.visible = True
+        ui.rate_count.visible = self.mode == "Custom"
+        signature = (
+            self.current_cluster,
+            self.mode,
+            frozenset(selected),
+            enabled(ui.log_rates),
+        )
+        if signature != self.signature:
+            self.signature = signature
+            ui.rate_count.label = f"{len(selected)} of {len(curves)} pathways selected"
+            ui.rate_count.tags = [
+                self.current_cluster,
+                self.mode,
+                [
+                    dict(
+                        id=pid,
+                        name=self.names.get(pid, f"Pathway {pid}"),
+                        observed=pid in self.observed,
+                        simulated=pid in simulated,
+                        selected=pid in selected,
+                    )
+                    for pid in curves
+                ],
+            ]
+            self.build_rates(
+                [curve for pid, curve in curves.items() if pid in selected]
+            )
+        self.update_rate_annotations()
+
+    def update(self, event, *, refit_collision=False):
         self.event = event
         current = (
             event.get("current_cluster_id")
@@ -175,31 +284,17 @@ class RateViews:
         )
         if current != self.current_cluster:
             self.current_cluster = current
+            self.energy_range = self.chart = self.marker = None
+            self.signature = None
             self.profile = self.profile_error = None
             self.collision_key = None
             if self.collision_context is not None:
                 self.configure_collision(*self.collision_context)
         self.update_collision(refit=refit_collision)
-        if selected.is_empty() or not enabled(self.ui.show_rates):
-            return
-        result = selected["experiment_result_id"][0]
-        signature = (
-            result,
-            self.current_cluster,
-            event.get("particle_index") if event and self.tree else None,
-            enabled(self.ui.share_rates),
-            enabled(self.ui.all_pathways),
-            enabled(self.ui.log_rates),
-        )
-        if signature != self.signature:
-            if self.signature is None or signature[:3] != self.signature[:3]:
-                self.energy_range = None
-            self.signature = signature
-            self.build_rates(result)
-        self.update_rate_annotations()
+        self.update_pathways()
 
     def update_rate_annotations(self):
-        if not enabled(self.ui.show_rates):
+        if not enabled(self.ui.show_rates) or self.marker is None:
             return
         event = self.event
         energy = internal_energy(
@@ -207,21 +302,19 @@ class RateViews:
             event.get("vibrational_energy") if event else None,
         )
         value = None if energy is None else float(energy.to("J").magnitude)
-        for marker in self.markers:
-            marker.visible = value is not None and np.isfinite(value)
-            if marker.visible:
-                marker.location = value
-                # Extend rather than reset the user's energy zoom on selection.
-                padding = (self.energy_range.end - self.energy_range.start) * 0.03
-                if value <= self.energy_range.start:
-                    self.energy_range.start = value - padding
-                if value >= self.energy_range.end:
-                    self.energy_range.end = value + padding
+        self.marker.visible = value is not None and np.isfinite(value)
+        if self.marker.visible:
+            self.marker.location = value
+            # Extend rather than reset the user's energy zoom on selection.
+            padding = (self.energy_range.end - self.energy_range.start) * 0.03
+            if value <= self.energy_range.start:
+                self.energy_range.start = value - padding
+            if value >= self.energy_range.end:
+                self.energy_range.end = value + padding
         placed = {}
-        show = (
-            enabled(self.ui.show_readoffs) and value is not None and np.isfinite(value)
-        )
-        for curve, chart, label in self.readouts:
+        show = enabled(self.ui.show_readoffs) and self.marker.visible
+        chart = self.chart
+        for curve, label in self.readouts:
             if not show:
                 label.visible = False
                 continue
@@ -238,40 +331,12 @@ class RateViews:
                 label.visible = False
                 continue
             # Stack equal-value readouts so coincident pathways remain readable.
-            key = (chart.id, rate)
-            offset = placed.get(key, 0)
+            offset = placed.get(rate, 0)
             place_readout(label, chart, value, rate, enabled(self.ui.log_rates), offset)
-            placed[key] = offset + 14
+            placed[rate] = offset + 14
 
-    def build_rates(self, result):
-        self.markers = []
+    def build_rates(self, curves):
         self.readouts = []
-        curves = self.curves(result)
-        if isinstance(curves, str):
-            self.ui.rate_plots.children = [
-                message(f"Rate curves unavailable: {curves}")
-            ]
-            return
-        enabled_pathways = None
-        if self.tree:
-            node = self.event["particle_index"] if self.event else 0
-            enabled_pathways = {
-                p
-                for (r, _), (source, p, _) in self.tree.transitions.items()
-                if r == result and source == node
-            }
-        curves = [
-            curve
-            for curve in curves
-            if enabled(self.ui.all_pathways)
-            or (
-                curve.pathway_id in enabled_pathways
-                if self.tree
-                else curve.participating
-                if self.pathway_mode
-                else self.names.get(curve.pathway_id) in self.default_names
-            )
-        ]
         if not curves:
             self.ui.rate_plots.children = [message("No rate pathways to display.")]
             return
@@ -285,7 +350,6 @@ class RateViews:
         for index, name in enumerate(sorted(names - self.colors.keys())):
             self.colors[name] = palette[index % len(palette)]
         logarithmic = enabled(self.ui.log_rates)
-        shared = enabled(self.ui.share_rates)
         xs, ys, minima = [], [], []
         for curve in curves:
             if curve.histogram is not None:
@@ -304,58 +368,64 @@ class RateViews:
             self.energy_range = Range1d(minimum, maximum)
         update_reset_range(self.energy_range, minimum, maximum)
         y_range = rate_range(ys, logarithmic)
-        if shared and logarithmic and len(minima) > 1:
+        if logarithmic and len(minima) > 1:
             y_range.start = max(minima) / 1.2
-        plots, notices, entries = [], [], []
-        for curve in curves:
-            name = self.names.get(curve.pathway_id, f"Pathway {curve.pathway_id}")
-            color = self.colors.get(name, COLORS["fragmentation"])
-            if not shared or not plots:
-                chart = figure(
-                    title="Fragmentation rate" if shared else name,
-                    x_range=self.energy_range,
-                    y_range=y_range,
-                    x_axis_label="Internal energy (J)",
-                    y_axis_label="Fragmentation rate (s⁻¹)",
-                    y_axis_type="log" if logarithmic else "linear",
-                    height=260,
-                    sizing_mode="stretch_width",
-                    tools="pan,wheel_zoom,box_zoom,reset,save",
-                    name="pathway_rates",
-                )
-                prepare_toolbar(chart)
-                chart.xaxis.ticker = BasicTicker(desired_num_ticks=4)
-                chart.xaxis.formatter = BasicTickFormatter(precision=1)
-                plots.append(chart)
-            chart = plots[-1]
-            if curve.histogram is None:
-                notices.append(message(f"Rate curve unavailable: {name}"))
-            else:
-                x = self.internal_energies(curve)
-                y = np.asarray(curve.histogram.y, dtype=float).copy()
-                valid = np.isfinite(y) & (y > 0 if logarithmic else y >= 0)
-                y[~valid] = np.nan
-                renderer = chart.line(x, y, color=color, line_width=2)
-                if shared:
-                    entries.append((name, color, renderer))
-                label = readout_label("fragmentation_readout", color)
-                chart.add_layout(label)
-                self.readouts.append((curve, chart, label))
-                if not valid.any():
-                    notices.append(
-                        message(f"No {'positive ' if logarithmic else ''}rates: {name}")
-                    )
-        for chart in plots:
-            marker = Span(
+        notices, entries = [], []
+        if self.chart is None or self.logarithmic != logarithmic:
+            self.logarithmic = logarithmic
+            self.layers = {}
+            self.buttons = {}
+            chart = self.chart = figure(
+                title="Fragmentation rate",
+                x_range=self.energy_range,
+                y_range=y_range,
+                x_axis_label="Internal energy (J)",
+                y_axis_label="Fragmentation rate (s⁻¹)",
+                y_axis_type="log" if logarithmic else "linear",
+                height=260,
+                sizing_mode="stretch_width",
+                tools="pan,wheel_zoom,box_zoom,reset,save",
+                name="pathway_rates",
+            )
+            prepare_toolbar(chart)
+            chart.xaxis.ticker = BasicTicker(desired_num_ticks=4)
+            chart.xaxis.formatter = BasicTickFormatter(precision=1)
+            self.marker = Span(
                 dimension="height",
                 line_color="#111827",
                 line_dash="dashed",
                 visible=False,
             )
-            chart.add_layout(marker)
-            self.markers.append(marker)
-        legend = [rate_legend(entries)] if entries else []
-        self.ui.rate_plots.children = [*plots, *legend, *notices]
+            chart.add_layout(self.marker)
+        chart = self.chart
+        update_reset_range(chart.y_range, y_range.start, y_range.end)
+        for _, label in self.layers.values():
+            label.visible = False
+        for curve in curves:
+            name = self.names.get(curve.pathway_id, f"Pathway {curve.pathway_id}")
+            color = self.colors.get(name, COLORS["fragmentation"])
+            if curve.histogram is None:
+                notices.append(message(f"Rate curve unavailable: {name}"))
+            else:
+                if curve.pathway_id not in self.layers:
+                    x = self.internal_energies(curve)
+                    y = np.asarray(curve.histogram.y, dtype=float).copy()
+                    valid = np.isfinite(y) & (y > 0 if logarithmic else y >= 0)
+                    y[~valid] = np.nan
+                    renderer = chart.line(x, y, color=color, line_width=2)
+                    label = readout_label("fragmentation_readout", color)
+                    chart.add_layout(label)
+                    self.layers[curve.pathway_id] = renderer, label
+                renderer, label = self.layers[curve.pathway_id]
+                entries.append((name, color, renderer))
+                self.readouts.append((curve, label))
+                if not np.isfinite(renderer.data_source.data["y"]).any():
+                    notices.append(
+                        message(f"No {'positive ' if logarithmic else ''}rates: {name}")
+                    )
+        chart.renderers = [renderer for _, _, renderer in entries]
+        legend = [rate_legend(entries, self.buttons)] if entries else []
+        self.ui.rate_plots.children = [chart, *legend, *notices]
 
     @staticmethod
     def internal_energies(curve):

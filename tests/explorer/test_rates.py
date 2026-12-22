@@ -38,6 +38,7 @@ class RateDatabase:
         return [
             CachedCurve(
                 pathway_id=id,
+                participating=id == 7,
                 bonding_energy=Q_(bond, "J"),
                 histogram=Histogram(
                     Q_(np.array([1, 2, 3]) * 1e-20, "J"), np.array([0.0, 10.0, 100.0])
@@ -113,14 +114,14 @@ def test_energy_summary_and_missing():
 
 def test_rate_selection_modes_and_layout(rate_doc):
     doc, db = rate_doc
-    show = check(doc, "Show rate constants")
-    assert not show.visible and not show.active and not db.reads
+    show = check(doc, "Fragmentation rate")
+    assert show.visible and not show.active and not db.reads
     main = doc.select_one({"name": "events"})
     main.x_range.start, main.x_range.end = 1, 2
     select(doc, 1)
     assert show.visible and not show.active and not db.reads
     show.active = [0]
-    assert doc.get_model_by_name("details_layout").active == 2
+    assert doc.get_model_by_name("details_layout").active == 0
     chart = doc.select_one({"name": "pathway_rates"})
     assert isinstance(chart.y_scale, LogScale)
     assert np.isnan(chart.renderers[0].data_source.data["y"][0])
@@ -134,17 +135,14 @@ def test_rate_selection_modes_and_layout(rate_doc):
         chart.renderers[0].data_source.data["x"], np.array([2, 3, 4]) * 1e-20
     )
     color = chart.renderers[0].glyph.line_color
-    check(doc, "Show all pathways").active = [0]
+    doc.get_model_by_name("rate_pathways").value = "All"
     chart = doc.select_one({"name": "pathway_rates"})
     assert chart.renderers[0].glyph.line_color == color
     assert sorted(m.location for m in chart.select({"type": Span})) == pytest.approx(
         [3e-20], abs=1e-32
     )
-    check(doc, "Share plot").active = []
-    charts = list(doc.select({"name": "pathway_rates"}))
-    assert len(charts) == 2
-    assert charts[0].x_range is charts[1].x_range
-    assert charts[0].y_range is charts[1].y_range
+    assert len(chart.renderers) == 2
+    assert chart.x_range is not main.x_range
     check(doc, "Logarithmic rates").active = []
     assert all(
         isinstance(p.y_scale, LinearScale)
@@ -156,7 +154,7 @@ def test_rate_selection_modes_and_layout(rate_doc):
         m.location
         for p in doc.select({"name": "pathway_rates"})
         for m in p.select({"type": Span})
-    ) == pytest.approx([5e-20, 5e-20], abs=1e-32)
+    ) == pytest.approx([5e-20], abs=1e-32)
     check(doc, "Summarise energy").active = []
     assert len(db.reads) == 1
     assert doc.select_one({"name": "events"}) is main
@@ -171,7 +169,7 @@ def test_rate_selection_modes_and_layout(rate_doc):
         for m in p.select({"type": Span})
     )
     doc.get_model_by_name("details_layout").active = 0
-    assert not show.active
+    assert show.active
 
 
 def test_collision_velocity_scales_and_coordinates(rate_doc, monkeypatch):
@@ -206,7 +204,7 @@ def test_collision_velocity_scales_and_coordinates(rate_doc, monkeypatch):
     assert doc.select_one({"name": "collision_event_marker"}).location == 0
     readout = doc.select_one({"name": "collision_event_readout"})
     assert readout.visible and readout.y == 13 and readout.text == "13 s⁻¹"
-    check(doc, "Show rate constants").active = [0]
+    check(doc, "Fragmentation rate").active = [0]
     fragmentation = doc.select_one({"name": "fragmentation_readout"})
     assert fragmentation.visible and fragmentation.y == pytest.approx(10)
     assert fragmentation.x == pytest.approx(3e-20, abs=1e-32)
@@ -292,61 +290,55 @@ def test_collision_exact_readout_and_facet_spacing(monkeypatch):
     assert not doc.select_one({"name": "collision_event_readout"}).visible
 
 
-def test_bottom_layout_and_rate_controls(rate_doc):
-    doc, _ = rate_doc
-    sidebar_log = doc.select_one({"name": "log_rates"})
-    detail_log = doc.select_one({"name": "detail_log_rates"})
-    sidebar_values = doc.select_one({"name": "show_readoffs"})
-    detail_values = doc.select_one({"name": "detail_show_readoffs"})
-    separator = doc.select_one({"name": "rate_separator"})
-    assert detail_log.disabled
-    assert detail_values.disabled and not separator.visible
+def test_rates_before_selection_and_custom(rate_doc):
+    doc, db = rate_doc
+    show = check(doc, "Fragmentation rate")
     views = next(
         group for group in doc.select({"type": GroupBox}) if group.title == "Views"
     )
-    assert views.child.children[0] is check(doc, "Gas collision rate")
+    assert views.child.children[-1] is show
+    show.active = [0]
+    picker = doc.get_model_by_name("rate_pathways")
+    count = doc.get_model_by_name("rate_count")
+    assert picker.value == "Simulated"
+    chart = doc.get_model_by_name("pathway_rates")
+    assert not chart.select_one({"type": Span}).visible
+    assert len(chart.renderers) == 1
+    chart.x_range.start = 1e-20
+    picker.value = "Custom"
+    picker.tags = [1, [7, 8]]
+    assert count.visible and count.label == "2 of 2 pathways selected"
+    assert doc.get_model_by_name("pathway_rates") is chart
+    assert chart.x_range.start == 1e-20
+    assert len(chart.renderers) == 2
     select(doc, 1)
-    assert not separator.visible
-    doc.get_model_by_name("details_layout").active = 1
-    check(doc, "Show rate constants").active = [0]
-    assert doc.get_model_by_name("details_layout").active == 1
-    assert not detail_log.disabled
-    assert not detail_values.disabled and separator.visible
-    assert [
-        w.labels for w in doc.select_one({"name": "sidebar_rates"}).child.children
-    ] == [w.labels for w in doc.select_one({"name": "detail_rates"}).child.children]
-    assert [
-        w.labels for w in doc.select_one({"name": "detail_pathways"}).child.children
-    ] == [["Share plot"], ["Show all pathways"]]
-    detail_values.active = []
-    assert sidebar_values.active == detail_values.active == []
-    sidebar_values.active = [0]
-    assert sidebar_values.active == detail_values.active == [0]
-    assert sidebar_log.active == detail_log.active == [0]
-    detail_log.active = []
-    assert sidebar_log.active == detail_log.active == []
-    sidebar_log.active = [0]
-    assert sidebar_log.active == detail_log.active == [0]
-    check(doc, "Show rate constants").active = []
-    assert detail_log.disabled
-    assert detail_values.disabled and not separator.visible
+    assert chart.select_one({"type": Span}).visible
+    show.active = []
+    show.active = [0]
+    assert count.visible and len(chart.renderers) == 2
+    picker.tags = [1, []]
+    assert count.label == "0 of 2 pathways selected"
+    assert doc.get_model_by_name("pathway_rates") is None
+    picker.value = "Observed"
+    assert not count.visible and len(chart.renderers) == 1
+    assert len(db.reads) == 1
 
 
-def test_chooser_hides_rates_until_realization_selected(rate_doc):
+def test_chooser_keeps_rates_visible(rate_doc):
     doc, _ = rate_doc
     select(doc, 1)
-    check(doc, "Show rate constants").active = [0]
+    check(doc, "Fragmentation rate").active = [0]
     source = next(
         r.data_source
         for r in doc.select_one({"name": "events"}).renderers
         if hasattr(r, "data_source") and 1 in r.data_source.data.get("id", [])
     )
     source.selected.indices = [source.data["id"].index(1), source.data["id"].index(2)]
-    assert not check(doc, "Show rate constants").visible
-    assert check(doc, "Show rate constants").active
+    assert check(doc, "Fragmentation rate").visible
+    assert check(doc, "Fragmentation rate").active
     doc.roots[0].children[1].text = '["choose", "2"]'
-    assert check(doc, "Show rate constants").visible
-    assert check(doc, "Show rate constants").active
+    assert check(doc, "Fragmentation rate").visible
+    assert check(doc, "Fragmentation rate").active
 
 
 def test_unavailable_inputs_stay_local(rate_doc, monkeypatch):
@@ -358,7 +350,7 @@ def test_unavailable_inputs_stay_local(rate_doc, monkeypatch):
     monkeypatch.setattr(db, "pathway_rate_curves", unavailable)
     monkeypatch.setattr(db, "collision_profile_inputs", unavailable)
     select(doc, 1)
-    check(doc, "Show rate constants").active = [0]
+    check(doc, "Fragmentation rate").active = [0]
     check(doc, "Gas collision rate").active = [0]
     assert any(
         "Rate curves unavailable: Missing provenance" in d.text
@@ -378,9 +370,9 @@ def test_zero_and_missing_curves(rate_doc, monkeypatch):
     curves[1].histogram = None
     monkeypatch.setattr(db, "pathway_rate_curves", lambda *args, **kwargs: curves)
     select(doc, 1)
-    check(doc, "Show rate constants").active = [0]
+    check(doc, "Fragmentation rate").active = [0]
     assert any("No positive rates" in d.text for d in doc.select({"type": Div}))
-    check(doc, "Show all pathways").active = [0]
+    doc.get_model_by_name("rate_pathways").value = "All"
     assert any(
         "Rate curve unavailable: Parent → C + D" in d.text
         for d in doc.select({"type": Div})
@@ -399,16 +391,11 @@ def test_shared_log_rates_use_largest_curve_minimum(rate_doc, monkeypatch):
     curves[1].histogram.y = np.array([0.0, 10.0, 200.0])
     monkeypatch.setattr(db, "pathway_rate_curves", lambda *args, **kwargs: curves)
     select(doc, 1)
-    check(doc, "Show all pathways").active = [0]
-    check(doc, "Show rate constants").active = [0]
+    doc.get_model_by_name("rate_pathways").value = "All"
+    check(doc, "Fragmentation rate").active = [0]
     chart = doc.select_one({"name": "pathway_rates"})
     assert chart.y_range.start == pytest.approx(10 / 1.2)
     assert chart.y_range.end == pytest.approx(200 * 1.2)
-    check(doc, "Share plot").active = []
-    assert all(
-        p.y_range.start == pytest.approx(1e-6 / 1.2)
-        for p in doc.select({"name": "pathway_rates"})
-    )
     check(doc, "Logarithmic rates").active = []
     assert all(p.y_range.start == 0 for p in doc.select({"name": "pathway_rates"}))
 
@@ -418,8 +405,8 @@ def test_fragmentation_readouts_thresholds_and_coincident_values(rate_doc, monke
     curves = db.pathway_rate_curves(1, 1, result_id=10, all_pathways=True)
     monkeypatch.setattr(db, "pathway_rate_curves", lambda *args, **kwargs: curves)
     select(doc, 1)
-    check(doc, "Show all pathways").active = [0]
-    check(doc, "Show rate constants").active = [0]
+    doc.get_model_by_name("rate_pathways").value = "All"
+    check(doc, "Fragmentation rate").active = [0]
     labels = list(doc.select({"name": "fragmentation_readout"}))
     assert sum(label.visible for label in labels) == 1
     check(doc, "Logarithmic rates").active = []
@@ -433,7 +420,6 @@ def test_fragmentation_readouts_thresholds_and_coincident_values(rate_doc, monke
     labels = list(doc.select({"name": "fragmentation_readout"}))
     assert all(label.visible for label in labels)
     assert len({label.y_offset for label in labels}) == 2
-    check(doc, "Share plot").active = []
     assert all(label.visible for label in doc.select({"name": "fragmentation_readout"}))
     select(doc, 3)
     assert not any(
@@ -459,8 +445,8 @@ def test_collision_before_after_selection_keeps_spatial_highlight(monkeypatch):
     build_document(RateDatabase(), doc, 1, 1)
     check(doc, "Gas collision rate").active = [0]
     select(doc, 1)
-    check(doc, "Show all pathways").active = [0]
-    check(doc, "Show rate constants").active = [0]
+    doc.get_model_by_name("rate_pathways").value = "All"
+    check(doc, "Fragmentation rate").active = [0]
     main = doc.select_one({"name": "events"})
     highlight = next(
         r.data_source

@@ -360,7 +360,7 @@ def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch)
     session.build_document(tree_database, doc, 1, 1)
     check(doc, "Gas collision rate").active = [0]
     select(doc, "10:0:1")  # First fragmentation, before: Parent.
-    check(doc, "Show rate constants").active = [0]
+    check(doc, "Fragmentation rate").active = [0]
     assert curve_reads == [1]
     assert len(doc.select_one({"name": "pathway_rates"}).renderers) == 2
     source = doc.select_one({"name": "collision_rates_source"})
@@ -378,7 +378,13 @@ def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch)
     )  # Same split, after: A.
     assert curve_reads == [1, 2]
     assert profile_reads[-1] == 2
+    # Both branches simulate this species, but only pathway 9 occurred.
+    assert len(doc.select_one({"name": "pathway_rates"}).renderers) == 2
+    picker = doc.get_model_by_name("rate_pathways")
+    picker.value = "Observed"
     assert len(doc.select_one({"name": "pathway_rates"}).renderers) == 1
+    picker.value = "Custom"
+    picker.tags = [2, [12]]
     assert doc.select_one({"name": "pathway_rates"}).select_one(
         {"type": Span}
     ).location == pytest.approx(6e-20, abs=1e-32)
@@ -396,6 +402,8 @@ def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch)
     assert profile_reads == [1, 2]
     np.testing.assert_allclose(source.data["rate"], parent_rates)
     assert len(doc.select_one({"name": "pathway_rates"}).renderers) == 2
+    doc.roots[0].children[1].text = json.dumps(["inspect", "10:0:2"])
+    assert doc.get_model_by_name("rate_count").label == "1 of 2 pathways selected"
 
 
 def test_empty_tree_run(tree_database):

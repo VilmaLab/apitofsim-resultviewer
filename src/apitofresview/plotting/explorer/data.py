@@ -294,8 +294,8 @@ def load_data(db, experiment: int, cluster: int, *, summary=False):
     )
     if pathway_mode:
         recorded = db.db.execute(
-            "select distinct pathway_id from experiment_result "
-            "where experiment_run_id = ? and cluster_id = ?",
+            "select pathway_id, min(id) as rate_result_id from experiment_result "
+            "where experiment_run_id = ? and cluster_id = ? group by pathway_id",
             [experiment, cluster],
         ).pl()
         pathways = (

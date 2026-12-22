@@ -505,19 +505,11 @@ def test_live_rate_selection_and_layout(monkeypatch, page, width, tmp_path):
             page.wait_for_function("""() => {
                 const doc = Bokeh.documents[0];
                 const plot = doc.get_model_by_name('rate_plots').children[0];
-                const legend = doc.get_model_by_name('rate_plots').children.find(m => m.name === 'rate_legend');
                 const rect = model => Bokeh.index.find_one(model)?.el.getBoundingClientRect();
-                return rect(legend)?.top >= rect(plot)?.bottom && plot.height === 260 &&
+                return doc.get_model_by_name('rate_plots').children.length === 1 && plot.height === 260 &&
                     rect(plot)?.top >= rect(doc.get_model_by_name('explorer_plots'))?.bottom - 1;
             }""")
             assert_horizontal_fit(page)
-        page.evaluate("""() => {
-            const legend = Bokeh.documents[0].get_model_by_name('rate_plots').children.find(m => m.name === 'rate_legend');
-            legend.children[0].active = false;
-        }""")
-        page.wait_for_function("""() =>
-            !Bokeh.documents[0].get_model_by_name('rate_plots').children[0].renderers[0].visible
-        """)
         page.locator('.explorer-event[data-event="2"] td').first.click()
         page.wait_for_function("""() => {
             const plot = Bokeh.documents[0].get_model_by_name('rate_plots').children[0];

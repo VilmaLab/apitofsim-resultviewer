@@ -6,17 +6,15 @@ import numpy as np
 import polars as pl
 from apitofsim import collision_profile, skimmer
 from apitofsim.api import ApiTofRateConstantOverflow, internal_energy
-from bokeh.layouts import column, row
+from bokeh.layouts import column
 from bokeh.models import (
     BasicTickFormatter,
     BasicTicker,
     ColumnDataSource,
-    InlineStyleSheet,
     Div,
     Label,
     Range1d,
     Span,
-    Toggle,
 )
 from bokeh.plotting import figure
 
@@ -41,45 +39,6 @@ def rate_range(values, logarithmic):
     if logarithmic:
         return Range1d(lo / 1.2, hi * 1.2)
     return Range1d(0, hi * 1.05 if hi else 1)
-
-
-def rate_legend(entries, buttons):
-    styles = InlineStyleSheet(
-        css="""
-        .bk-btn { font-size: 9pt; white-space: normal; overflow-wrap: anywhere; text-align: start; }
-        .bk-btn::before {
-            content: ''; display: inline-block; width: 14px; margin-right: 5px;
-            border-top: 2px solid var(--rate-color); vertical-align: middle;
-        }
-        .bk-btn:not(.bk-active) { opacity: 0.6; }
-    """
-    )
-    for name, color, renderer in entries:
-        if renderer in buttons:
-            continue
-        button = Toggle(
-            label=name,
-            active=True,
-            max_width=300,
-            margin=0,
-            syncable=False,
-            styles={
-                "--rate-color": color,
-                "flex": "0 1 auto",
-                "max-width": "min(300px, 100%)",
-            },
-            stylesheets=[styles],
-        )
-        button.js_link("active", renderer, "visible")
-        renderer.syncable = False
-        buttons[renderer] = button
-    return row(
-        *(buttons[renderer] for _, _, renderer in entries),
-        sizing_mode="stretch_width",
-        spacing=4,
-        styles={"flex-wrap": "wrap"},
-        name="rate_legend",
-    )
 
 
 def readout_label(name, color="#111827"):
@@ -370,11 +329,10 @@ class RateViews:
         y_range = rate_range(ys, logarithmic)
         if logarithmic and len(minima) > 1:
             y_range.start = max(minima) / 1.2
-        notices, entries = [], []
+        notices, renderers = [], []
         if self.chart is None or self.logarithmic != logarithmic:
             self.logarithmic = logarithmic
             self.layers = {}
-            self.buttons = {}
             chart = self.chart = figure(
                 title="Fragmentation rate",
                 x_range=self.energy_range,
@@ -417,15 +375,14 @@ class RateViews:
                     chart.add_layout(label)
                     self.layers[curve.pathway_id] = renderer, label
                 renderer, label = self.layers[curve.pathway_id]
-                entries.append((name, color, renderer))
+                renderers.append(renderer)
                 self.readouts.append((curve, label))
                 if not np.isfinite(renderer.data_source.data["y"]).any():
                     notices.append(
                         message(f"No {'positive ' if logarithmic else ''}rates: {name}")
                     )
-        chart.renderers = [renderer for _, _, renderer in entries]
-        legend = [rate_legend(entries, self.buttons)] if entries else []
-        self.ui.rate_plots.children = [chart, *legend, *notices]
+        chart.renderers = renderers
+        self.ui.rate_plots.children = [chart, *notices]
 
     @staticmethod
     def internal_energies(curve):

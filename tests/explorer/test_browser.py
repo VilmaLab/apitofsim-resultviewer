@@ -470,9 +470,9 @@ def test_crowded_rate_legend(monkeypatch, page, tmp_path):
 
 @pytest.mark.parametrize("width", [640, 1280])
 def test_live_rate_selection_and_layout(monkeypatch, page, width, tmp_path):
-    from .test_rates import RateDatabase, rate_frames
+    from .test_rates import EnergyDatabase, rate_frames
 
-    with serve_explorer(monkeypatch, rate_frames(), RateDatabase()) as url:
+    with serve_explorer(monkeypatch, rate_frames(), EnergyDatabase()) as url:
         page.set_viewport_size({"width": width, "height": 900})
         page.goto(url)
         page.wait_for_function(
@@ -513,7 +513,7 @@ def test_live_rate_selection_and_layout(monkeypatch, page, width, tmp_path):
         dialog.get_by_role("button", name="OK").click()
         expect(indicator).to_be_visible()
         page.wait_for_function(
-            "() => Bokeh.documents[0].get_model_by_name('pathway_rates')?.renderers.length === 2"
+            "() => Bokeh.documents[0].get_model_by_name('selected_energies')?.data_source.data.top.every(y => y === 0)"
         )
         page.wait_for_function("""() => {
             const doc = Bokeh.documents[0]
@@ -540,7 +540,9 @@ def test_live_rate_selection_and_layout(monkeypatch, page, width, tmp_path):
         page.wait_for_function("""() => {
             const plot = Bokeh.documents[0].get_model_by_name('rate_plots').children[0];
             const label = plot.center.find(m => m.name === 'fragmentation_readout');
-            return label?.visible && Math.abs(label.y - 10) < 1e-10 && label.text === '10 s⁻¹';
+            const density = Bokeh.documents[0].get_model_by_name('selected_energies').data_source.data;
+            return density.top[1] > density.top[0] && density.top[0] > 0 &&
+                label?.visible && Math.abs(label.y - 10) < 1e-10 && label.text === '10 s⁻¹';
         }""")
         for show in (False, True):
             page.evaluate(

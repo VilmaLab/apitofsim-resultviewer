@@ -3,6 +3,7 @@
 import json
 from types import SimpleNamespace
 
+import duckdb
 import numpy as np
 import polars as pl
 import pytest
@@ -34,6 +35,11 @@ class RateDatabase:
     def __init__(self):
         self.reads = []
 
+    def events_query(self, **kwargs):
+        return duckdb.sql(
+            "select 1 as realization_id, 'init' as event_type, 0.0::double as rot_energy, 0.0::double as vibrational_energy where false"
+        )
+
     def pathway_rate_curves(self, run, parent, *, result_id, all_pathways):
         self.reads.append((run, parent, result_id, all_pathways))
         return [
@@ -50,6 +56,28 @@ class RateDatabase:
 
     def collision_profile_inputs(self, **kwargs):
         return {}, object()
+
+
+class EnergyDatabase(RateDatabase):
+    def __init__(self):
+        super().__init__()
+        self.energy_reads = []
+
+    def events_query(self, **kwargs):
+        self.energy_reads.append(kwargs)
+        return duckdb.sql("""
+            select * from (values
+                (1, 'init', 1e-20, 1e-20),
+                (1, 'collision', 1e-19, 1e-19),
+                (1, 'postcollision', 4e-20, 3e-20),
+                (1, 'postcollision', 4e-20, 4e-20),
+                (1, 'fragmentation', 2e-19, 1e-19),
+                (2, 'init', 2e-20, 1e-20),
+                (2, 'postcollision', null, 2e-20),
+                (2, 'postcollision', 'NaN'::double, 2e-20),
+                (2, 'escape', 1e-19, 1e-19)
+            ) as e(realization_id, event_type, rot_energy, vibrational_energy)
+        """)
 
 
 def rate_frames():
@@ -97,6 +125,49 @@ def rate_doc(monkeypatch):
     doc = Document()
     build_document(db, doc, 1, 1)
     return doc, db
+
+
+def test_lazy_energy_densities_share_bins_and_fixed_scale(monkeypatch):
+    monkeypatch.setattr(session, "load_data", lambda *args: rate_frames())
+    db = EnergyDatabase()
+    doc = Document()
+    build_document(db, doc, 1, 1)
+    show = check(doc, "Fragmentation rate")
+    select(doc, 1)
+    assert db.energy_reads == []
+    show.active = [0]
+    chart = doc.get_model_by_name("pathway_rates")
+    assert isinstance(chart.extra_y_scales["density"], LinearScale)
+    bounds = chart.extra_y_ranges["density"]
+    assert bounds.start == 0
+    assert bounds.end == pytest.approx(1.05 / 3e-20)
+    assert chart.x_range.end >= 8e-20
+    pooled = doc.get_model_by_name("all_energies").data_source
+    selected = doc.get_model_by_name("selected_energies").data_source
+    for source in (pooled, selected):
+        np.testing.assert_allclose(source.data["left"], [2e-20, 5e-20])
+        np.testing.assert_allclose(source.data["right"], [5e-20, 8e-20])
+
+    def mass(source):
+        return source.data["top"] * (source.data["right"] - source.data["left"])
+
+    np.testing.assert_allclose(mass(pooled), [0.5, 0.5])
+    np.testing.assert_allclose(mass(selected), [1 / 3, 2 / 3])
+    previous = selected.data["top"]
+    select(doc, 2)
+    assert selected.data["top"] is previous
+    select(doc, 3)
+    np.testing.assert_allclose(mass(selected), [1, 0])
+    assert chart.extra_y_ranges["density"] is bounds
+    assert bounds.end == pytest.approx(1.05 / 3e-20)
+    doc.roots[0].children[1].text = '["clear", null]'
+    np.testing.assert_array_equal(mass(selected), [0, 0])
+    np.testing.assert_allclose(mass(pooled), [0.5, 0.5])
+    select_pathways(doc, 7, 8)
+    show.active = []
+    show.active = [0]
+    check(doc, "Logarithmic rates").active = []
+    assert db.energy_reads == [dict(run_id=1, parent=1)]
 
 
 def test_energy_summary_and_missing():

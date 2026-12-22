@@ -38,8 +38,6 @@ def history_page(events, selected_event, page=None):
 def format_value(value):
     if value is None:
         return "—"
-    if isinstance(value, bool):
-        return "Yes" if value else "No"
     return f"{value:.6g}"
 
 
@@ -74,7 +72,6 @@ def _columns(events, radial, summarise_energy):
         ("vibrational_energy", "Vibrational energy (J)"),
         ("theta", "Collision angle (rad)"),
         ("u_norm", "Collision u_norm (m/s)"),
-        ("accepted", "Collision accepted"),
     ]
     if summarise_energy and any(
         key in events.columns for key in ("rot_energy", "vibrational_energy")
@@ -106,7 +103,9 @@ def _cells(
     display=None,
 ):
     kind = escape(event["type"])
-    if event["type"] == "fragmentation":
+    if kind == "collision" and event.get("accepted") is False:
+        kind = "rejected collision"
+    elif kind == "fragmentation":
         pathway = escape(
             event.get("event_pathway") or "Unknown fragmentation", quote=True
         )
@@ -151,7 +150,7 @@ def _cells(
             else hypot(*(vector[axis] for axis in axes))
         )
     for key, _ in detail_columns:
-        if key in ("theta", "u_norm", "accepted"):
+        if key in ("theta", "u_norm"):
             continue
         values.append(_energy(event) if key == "internal_energy" else event[key])
     for index, value in enumerate(values):
@@ -166,7 +165,7 @@ def _cells(
         cells.extend(
             f"<td{shared}>{format_value(event[key])}</td>"
             for key, _ in detail_columns
-            if key in ("theta", "u_norm", "accepted")
+            if key in ("theta", "u_norm")
         )
     return "".join(cells)
 

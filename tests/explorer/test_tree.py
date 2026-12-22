@@ -362,7 +362,14 @@ def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch)
     select(doc, "10:0:1")  # First fragmentation, before: Parent.
     check(doc, "Fragmentation rate").active = [0]
     assert curve_reads == [1]
-    assert len(doc.select_one({"name": "pathway_rates"}).renderers) == 2
+    # Every realization starts at the same energy. Keep the one-bin density
+    # normalized when the inspected particle changes species.
+    density = doc.get_model_by_name("selected_energies").data_source.data
+    assert len(density["top"]) == 1
+    assert (
+        density["top"] * (density["right"] - density["left"])
+    ).sum() == pytest.approx(1)
+    assert len(doc.get_model_by_name("rate_legend").items) == 2
     source = doc.select_one({"name": "collision_rates_source"})
     parent_rates = source.data["rate"].copy()
     main = doc.select_one({"name": "events"})
@@ -378,13 +385,17 @@ def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch)
     )  # Same split, after: A.
     assert curve_reads == [1, 2]
     assert profile_reads[-1] == 2
+    np.testing.assert_array_equal(
+        doc.get_model_by_name("selected_energies").data_source.data["top"],
+        density["top"],
+    )
     # Both branches simulate this species, but only pathway 9 occurred.
-    assert len(doc.select_one({"name": "pathway_rates"}).renderers) == 2
+    assert len(doc.get_model_by_name("rate_legend").items) == 2
     rows = doc.get_model_by_name("rate_count").tags[1]
     observed = [row["id"] for row in rows if row["observed"]]
     assert observed == [9]
     select_pathways(doc, *observed, cluster=2)
-    assert len(doc.select_one({"name": "pathway_rates"}).renderers) == 1
+    assert len(doc.get_model_by_name("rate_legend").items) == 1
     select_pathways(doc, 12, cluster=2)
     assert doc.select_one({"name": "pathway_rates"}).select_one(
         {"type": Span}
@@ -402,7 +413,7 @@ def test_rate_panels_follow_before_and_after_species(tree_database, monkeypatch)
     assert curve_reads == [1, 2]  # Cached separately for each species.
     assert profile_reads == [1, 2]
     np.testing.assert_allclose(source.data["rate"], parent_rates)
-    assert len(doc.select_one({"name": "pathway_rates"}).renderers) == 2
+    assert len(doc.get_model_by_name("rate_legend").items) == 2
     doc.roots[0].children[1].text = json.dumps(["inspect", "10:0:2"])
     assert doc.get_model_by_name("rate_count").label == "1/2 pathways selected"
 

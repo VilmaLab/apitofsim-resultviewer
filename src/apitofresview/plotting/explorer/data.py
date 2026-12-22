@@ -4,7 +4,10 @@ Time coordinates use the recorder's raw ``postime.t``; there is no separate
 realization start timestamp in the database.
 """
 
+from dataclasses import dataclass
+
 import duckdb
+import numpy as np
 import polars as pl
 from apitofsim.plotting.events import (
     NoRecordedEventsError,
@@ -163,6 +166,70 @@ def _format_events(db, events, tree_mode, summary):
 def load_overview(db, experiment, cluster):
     """Load sparse cohort events and per-realization totals, without motion fields."""
     return load_data(db, experiment, cluster, summary=True)
+
+
+@dataclass
+class EnergyHistograms:
+    edges: np.ndarray
+    pooled: np.ndarray
+    peak: float
+    members: pl.DataFrame
+    index: dict
+
+    def density(self, realization):
+        result = np.zeros_like(self.pooled)
+        row = self.index.get(realization)
+        if row is not None:
+            bins, values = self.members.row(row)
+            result[bins] = values
+        return result
+
+
+def energy_histograms(db, experiment, cluster):
+    """Bin the full recording, retaining only occupied bins per realization."""
+    samples = (
+        db.events_query(run_id=experiment, parent=cluster)
+        .filter("event_type in ('init', 'postcollision')")
+        .select("realization_id, rot_energy + vibrational_energy as energy")
+        .filter("isfinite(energy)")
+    )
+    lo, hi, n = samples.aggregate("min(energy), max(energy), count(*)").fetchone()
+    if not n:
+        return None
+    if lo == hi:
+        # Keep a single spike narrow on a joule scale, even at zero.
+        pad = max(abs(lo) * 0.025, 1e-22)
+        lo, hi = max(0, lo - pad) if lo >= 0 else lo - pad, hi + pad
+        size = 1
+    else:
+        size = min(64, int(np.ceil(np.sqrt(n))))
+    edges = np.linspace(lo, hi, size + 1)
+    width = (hi - lo) / size
+    # Include the maximum in the last bin, as in numpy.histogram.
+    counts = (
+        samples.select(
+            f"realization_id, least({size - 1}, floor((energy - ({lo})) / {width}))::int as bin"
+        )
+        .aggregate("realization_id, bin, count(*) as n")
+        .pl()
+    )
+    pooled = np.bincount(counts["bin"], weights=counts["n"], minlength=size) / (
+        n * width
+    )
+    members = counts.with_columns(
+        (pl.col("n") / pl.col("n").sum().over("realization_id") / width).alias(
+            "density"
+        )
+    )
+    peak = members["density"].max()
+    members = members.group_by("realization_id").agg("bin", "density")
+    return EnergyHistograms(
+        edges,
+        pooled,
+        peak,
+        members.select("bin", "density"),
+        {rid: i for i, rid in enumerate(members["realization_id"])},
+    )
 
 
 def load_histories(db, experiment, cluster, regions, members, *, tree=False, ids=None):

@@ -165,7 +165,16 @@ def test_non_tree_overview_matches_sql(tmp_path, monkeypatch, mode, archive, ord
         rows = [
             recorded_event(10, 0, 0, "init", 0, 0),
             recorded_event(10, 0, 1, "collision", 4, 4, x=3, y=4, accepted=1),
-            recorded_event(10, 0, 2, "postcollision", 4, 4),
+            recorded_event(
+                10,
+                0,
+                2,
+                "postcollision",
+                4,
+                4,
+                rot_energy=2e-20,
+                vibrational_energy=2e-20,
+            ),
             recorded_event(10, 0, 3, "collision", 3, -1, accepted=0),
             recorded_event(10, 0, 4, "fragmentation", 3, 1, transition_index=0),
             recorded_event(10, 1, 5, "collision", 3, 2, accepted=0),
@@ -191,6 +200,11 @@ def test_non_tree_overview_matches_sql(tmp_path, monkeypatch, mode, archive, ord
         )
         expected = data.load_overview(db, 1, 1)
         assert expected[0]["id"].to_list() == ["10:0", "10:1", "20:0"]
+        energies = data.energy_histograms(db, 1, 1)
+        assert energies.edges[-1] == pytest.approx(4e-20, abs=1e-26)
+        assert energies.pooled * 2e-20 == pytest.approx([2 / 3, 1 / 3])
+        assert energies.density("10:0") * 2e-20 == pytest.approx([0.5, 0.5])
+        assert energies.density("20:0") * 2e-20 == pytest.approx([1, 0])
         monkeypatch.setattr(_overview, "MIN_STREAM_EVENTS", 1)
         monkeypatch.setattr(_overview, "BATCH_SIZE", 2)
         if pathway_mode and ordered:

@@ -1,5 +1,6 @@
 """Read-only rate inputs and selection-linked Bokeh views for one session."""
 
+from functools import cached_property
 from html import escape
 
 import numpy as np
@@ -17,6 +18,9 @@ from bokeh.models import (
     Label,
     Legend,
     LegendItem,
+    LinearAxis,
+    LinearScale,
+    NoOverlap,
     Range1d,
     Span,
 )
@@ -27,6 +31,7 @@ from workingtitle.bokeh.workspace import prepare_toolbar
 
 from workingtitle.bokeh.ranges import update_reset_range
 from workingtitle.bokeh.widgets import enabled
+from .data import energy_histograms
 from .layout import position_events
 from .plot import COLORS, PATHWAY_COLORS
 
@@ -297,6 +302,8 @@ class RateViews:
             self.build_rates(
                 [curve for pid, curve in curves.items() if pid in selected]
             )
+        if selected:
+            self.update_energy_selection()
         self.update_rate_annotations()
 
     def update(self, event, *, refit_collision=False):
@@ -359,6 +366,55 @@ class RateViews:
             place_readout(label, chart, value, rate, enabled(self.ui.log_rates), offset)
             placed[rate] = offset + 14
 
+    @cached_property
+    def energies(self):
+        return energy_histograms(self.db, self.run, self.cluster)
+
+    def add_energy_histograms(self, chart):
+        data = self.energies
+        if data is None:
+            return []
+        chart.extra_y_ranges["density"] = Range1d(0, data.peak * 1.05)
+        chart.extra_y_scales["density"] = LinearScale()
+        chart.add_layout(
+            LinearAxis(
+                y_range_name="density",
+                axis_label="Probability density (J⁻¹)",
+                ticker=BasicTicker(desired_num_ticks=4),
+                formatter=BasicTickFormatter(precision=1),
+            ),
+            "right",
+        )
+        bars = []
+        for name, density, color, alpha in (
+            ("all_energies", data.pooled, "black", 0.09),
+            ("selected_energies", np.zeros_like(data.pooled), "#2563eb", 0.22),
+        ):
+            bars.append(
+                chart.quad(
+                    name=name,
+                    left=data.edges[:-1],
+                    right=data.edges[1:],
+                    bottom=0,
+                    top=density,
+                    fill_color=color,
+                    fill_alpha=alpha,
+                    line_color=None,
+                    level="underlay",
+                    y_range_name="density",
+                )
+            )
+        self.energy_member = None
+        return bars
+
+    def update_energy_selection(self):
+        if not self.histograms:
+            return
+        member = self.event["realization_id"] if self.event else None
+        if member != self.energy_member:
+            self.energy_member = member
+            self.histograms[1].data_source.data["top"] = self.energies.density(member)
+
     def build_rates(self, curves):
         self.readouts = []
         if not curves:
@@ -379,6 +435,9 @@ class RateViews:
         maximum = float(finite_x.max()) if len(finite_x) else 1e-20
         minimum = min(0, float(finite_x.min())) if len(finite_x) else 0
         maximum = maximum if maximum > minimum else minimum + 1e-20
+        if self.energies is not None:
+            minimum = min(minimum, self.energies.edges[0])
+            maximum = max(maximum, self.energies.edges[-1])
         if self.energy_range is None:
             self.energy_range = Range1d(minimum, maximum)
         update_reset_range(self.energy_range, minimum, maximum)
@@ -403,6 +462,7 @@ class RateViews:
             )
             prepare_toolbar(chart)
             chart.xaxis.ticker = BasicTicker(desired_num_ticks=4)
+            chart.xaxis.major_label_policy = NoOverlap()
             chart.xaxis.formatter = BasicTickFormatter(precision=1)
             self.marker = Span(
                 dimension="height",
@@ -412,6 +472,7 @@ class RateViews:
             )
             chart.add_layout(self.marker)
             self.legend = rate_legend(chart)
+            self.histograms = self.add_energy_histograms(chart)
         chart = self.chart
         update_reset_range(chart.y_range, y_range.start, y_range.end)
         for _, label in self.layers.values():
@@ -439,7 +500,7 @@ class RateViews:
                     notices.append(
                         message(f"No {'positive ' if logarithmic else ''}rates: {name}")
                     )
-        chart.renderers = renderers
+        chart.renderers = [*renderers, *self.histograms]
         self.legend.items = items
         self.ui.rate_plots.children = [chart, *notices]
 

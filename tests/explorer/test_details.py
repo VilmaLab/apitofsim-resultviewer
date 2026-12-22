@@ -49,7 +49,7 @@ def test_details_use_cohort_number_and_convert_units():
     assert "Particle index" not in cartesian and "Pathway ID" not in cartesian
 
 
-def test_details_format_missing_and_boolean_values():
+def test_details_format_missing_values_and_rejected_collision():
     members, events, _, _ = cohort(
         [1], event(1, "collision", 1, 0, 0), event(2, "escape", 1, 1, 5)
     )
@@ -61,7 +61,7 @@ def test_details_format_missing_and_boolean_values():
     )
     html = render_details(members, events, 1)
     assert "Angular speed (rad/s)" in html
-    assert "<td>No</td>" in html and "<td>—</td>" in html
+    assert "rejected collision" in html and "<td>—</td>" in html
     assert 'id="event-1" style="background:#fde68a"' in html
 
 
@@ -90,13 +90,13 @@ def test_choices_share_detail_columns_and_show_cohort_numbers():
     html = render_choices(events)
     assert "<th>#</th><th>Type</th><th>Time (ns)</th>" in html
     assert "<th>Axial dist. (mm)</th>" in html
-    assert "<th>Collision accepted</th>" in html
+    assert "Collision accepted" not in html
     assert 'data-realization="16052" data-event="42"' in html
     assert 'data-realization="16053" data-event="43"' in html
     assert 'in realization #1">1</button>' in html
     assert 'in realization #2">2</button>' in html
     assert "16052</button>" not in html
-    assert "<td>2</td><td>3</td><td>5000</td><td>No</td>" in html
+    assert "<td>rejected collision</td><td>2</td><td>3</td><td>5000</td>" in html
     cartesian = render_choices(events, radial=False)
     assert all(f"<th>{axis} (mm)</th>" in cartesian for axis in "xyz")
     assert "Axial dist." not in cartesian
@@ -121,8 +121,8 @@ def test_collision_rows_share_only_common_cells(
     table = ElementTree.fromstring("<div>" + html + "</div>")
     before, after = (table.find(f".//tr[@id='event-{id}']") for id in (1, 2))
     shared = before.findall('td[@rowspan="2"]')
-    assert len(shared) == (7 if radial else 8)
-    assert ["".join(cell.itertext()) for cell in shared][-3:] == ["0.5", "-100", "Yes"]
+    assert len(shared) == (6 if radial else 7)
+    assert ["".join(cell.itertext()) for cell in shared][-2:] == ["0.5", "-100"]
     assert before.get("style") == (
         "background:#fde68a" if selected_event == 1 else "background:white"
     )

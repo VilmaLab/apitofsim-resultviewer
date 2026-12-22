@@ -867,7 +867,10 @@ def _event_plot(
             "id",
             "realization_id",
             pl.col("realization_number").alias("realization"),
-            "type",
+            pl.when(pl.col("event_group") == "rejected_collision")
+            .then(pl.lit("rejected collision"))
+            .otherwise(pl.col("type"))
+            .alias("type"),
             "event_number",
             *(
                 [

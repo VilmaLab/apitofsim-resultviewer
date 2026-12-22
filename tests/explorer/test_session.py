@@ -260,12 +260,11 @@ def test_bokeh_document_modes_and_views(monkeypatch):
     assert controls[4].child.children[0].labels == ["Use x markers"]
     assert controls[4].child.children[1].labels == ["Group fragmentations"]
     assert controls[4].child.children[2].labels == ["Group escapes"]
-    assert controls[4].child.children[3].labels == ["Separate rejected collisions"]
-    assert controls[4].child.children[4].labels == [
+    assert controls[4].child.children[3].labels == [
         "Place initial/escape in their own zones"
     ]
-    assert controls[4].child.children[5].labels == ["Spread initial/escape X"]
-    assert [g.title for g in controls[4].child.children[6:]] == ["Events", "Y-axis"]
+    assert controls[4].child.children[4].labels == ["Spread initial/escape X"]
+    assert [g.title for g in controls[4].child.children[5:]] == ["Events", "Y-axis"]
     assert not event_plots[0].legend
     assert doc.to_json() is not None
 
@@ -769,6 +768,7 @@ def test_fragmentation_grouping_and_pathway_overrides(monkeypatch):
     assert [w.labels[0] for w in event_options()] == [
         "Initial",
         "Collision",
+        "Rejected collision",
         "Fragmentation",
         "Escape",
     ]
@@ -790,6 +790,7 @@ def test_fragmentation_grouping_and_pathway_overrides(monkeypatch):
     assert [w.labels[0] for w in event_options()] == [
         "Initial",
         "Collision",
+        "Rejected collision",
         "Parent → A + B",
         "Parent → C + D",
         "Escape",
@@ -827,6 +828,7 @@ def test_fragmentation_grouping_and_pathway_overrides(monkeypatch):
     assert [w.labels[0] for w in event_options()] == [
         "Initial",
         "Collision",
+        "Rejected collision",
         "Fragmentation",
         "Escape",
     ]
@@ -852,7 +854,10 @@ def test_fragmentation_grouping_and_pathway_overrides(monkeypatch):
     assert event_points()[2] == colors["Parent → A + B"]
     assert 'content: "●"' in checkbox("Parent → A + B").stylesheets[0].css
     fates.active = []
-    assert all(w.disabled and w.active for w in event_options())
+    assert all(w.disabled for w in event_options())
+    assert [w.name for w in event_options() if not w.active] == [
+        "event:rejected_collision"
+    ]
     assert doc.to_json() is not None
 
 
@@ -1325,11 +1330,6 @@ def test_separate_rejected_collisions_and_visibility_transitions(monkeypatch):
     monkeypatch.setattr(session, "load_data", lambda *args: collision_cohort())
     doc = Document()
     build_document(None, doc, 1, 1)
-    split = next(
-        w
-        for w in doc.select({"type": CheckboxGroup})
-        if w.labels == ["Separate rejected collisions"]
-    )
     accepted = doc.select_one({"name": "event:collision"})
 
     def points():
@@ -1342,26 +1342,17 @@ def test_separate_rejected_collisions_and_visibility_transitions(monkeypatch):
             )
         }
 
-    assert not split.active
-    assert points() == {1: "#1f77b4", 3: "#1f77b4", 4: "#1f77b4", 6: "#2ca02c"}
-    split.active = [0]
     rejected = doc.select_one({"name": "event:rejected_collision"})
-    assert accepted.labels == ["Accepted collisions"]
-    assert rejected.labels == ["Rejected collisions"]
-    assert points() == {1: "#1f77b4", 3: "#aec7e8", 4: "#1f77b4", 6: "#2ca02c"}
-    rejected.active = []
-    assert set(points()) == {1, 4, 6}
-    split.active = []
     assert accepted.labels == ["Collision"]
-    assert set(points()) == {1, 3, 4, 6}
-    split.active = [0]
-    assert rejected.active == [0]
+    assert rejected.labels == ["Rejected collision"]
+    assert accepted.active == [0] and not rejected.active
+    assert points() == {1: "#1f77b4", 4: "#1f77b4", 6: "#2ca02c"}
+    rejected.active = [0]
+    assert points() == {1: "#1f77b4", 3: "#aec7e8", 4: "#1f77b4", 6: "#2ca02c"}
     accepted.active = []
     assert set(points()) == {3, 6}
-    split.active = []
-    assert set(points()) == {6}  # Merging follows accepted visibility.
-    split.active = [0]
-    assert not rejected.active
+    rejected.active = []
+    assert set(points()) == {6}
     rejected.active = [0]
     # Detail history still includes hidden collisions and both postcollision records.
     source = next(
@@ -1369,6 +1360,7 @@ def test_separate_rejected_collisions_and_visibility_transitions(monkeypatch):
         for r in doc.select_one({"name": "events"}).renderers
         if 3 in r.data_source.data.get("id", [])
     )
+    assert source.data["type"][source.data["id"].index(3)] == "rejected collision"
     source.selected.indices = [source.data["id"].index(3)]
     details = next(
         d for d in doc.select({"type": Div}) if "Realization #1</h3>" in d.text

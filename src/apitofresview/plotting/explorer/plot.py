@@ -152,6 +152,7 @@ def _schematic_plot(shared_x, drag_bridge, *, live):
             text_align="center",
             text_baseline="middle",
             text_font_size="9px",
+            text_line_height=1.0,
             syncable=False,
         )
         diagram.add_layout(label)
@@ -193,26 +194,6 @@ def _schematic_plot(shared_x, drag_bridge, *, live):
                 if (d < distance) { best = i; distance = d; }
             }
             return best;
-        }
-        function labelsFit() {
-            if (!(plot.inner_width > 0)) return;
-            const units = unitsPerPixel();
-            if (!source.explorerLabelWidths) {
-                const context = document.createElement('canvas').getContext('2d');
-                context.font = '9px sans-serif';
-                const measure = text => Math.max(...text.split('\\n').map(line => context.measureText(line).width));
-                source.explorerLabelWidths = [full.map(measure), short.map(measure)];
-            }
-            const [fullWidths, shortWidths] = source.explorerLabelWidths;
-            for (let i = 0; i < labels.length; i++) {
-                labels[i].x = (source.data.left[i] + source.data.right[i]) / 2;
-                if ((i === 0 || i === 6) && !source.data.alpha[i]) {
-                    labels[i].text = '';
-                    continue;
-                }
-                const room = (source.data.right[i] - source.data.left[i]) / units - 4;
-                labels[i].text = fullWidths[i] <= room ? full[i] : shortWidths[i] <= room ? short[i] : '';
-            }
         }
         function resizeGroup(widths, indices, change, min) {
             if (Math.abs(change) < 1e-12) return;
@@ -257,8 +238,50 @@ def _schematic_plot(shared_x, drag_bridge, *, live):
         }
     """
     )
-    fit_labels = CustomJS(args=args, code=common + "labelsFit();")
-    diagram.js_on_change("inner_width", fit_labels)
+    fit_labels = CustomJS(
+        args=args,
+        code=ON_FRAME
+        + """
+        const range = plot.x_range;
+        const fit = () => onFrame(source, 'labelFrame', () => {
+            const {inner_width, inner_height, x_range} = plot;
+            if (!(inner_width > 0 && inner_height > 0)) return;
+            if (!source.labelSizes) {
+                // Use the same font metrics and multiline spacing as Bokeh's Label.
+                const {TextBox} = Bokeh.require('core/graphics');
+                const measure = (text, i) => {
+                    const label = labels[i];
+                    const box = new TextBox({text});
+                    box.font = `${label.text_font_style} ${label.text_font_size} ${label.text_font}`;
+                    box.line_height = label.text_line_height;
+                    return box.size();
+                };
+                source.labelSizes = [full.map(measure), short.map(measure)];
+            }
+            const [longSize, shortSize] = source.labelSizes;
+            const {left, right, bottom, top, alpha} = source.data;
+            const scale = inner_width / (x_range.end - x_range.start);
+            labels.forEach((label, i) => {
+                label.x = (left[i] + right[i]) / 2;
+                const width = (right[i] - left[i]) * scale - 4;
+                const height = (top[i] - bottom[i]) * inner_height - 4;
+                const fits = size => size.width <= width && size.height <= height;
+                const hidden = (i === 0 || i === 6) && !alpha[i];
+                label.text = hidden ? '' : fits(longSize[i]) ? full[i] : fits(shortSize[i]) ? short[i] : '';
+            });
+        });
+        // Coordinate changes replace the shared range.
+        if (source.labelRange !== range) {
+            source.disconnectLabels?.();
+            range.change.connect(fit);
+            source.labelRange = range;
+            source.disconnectLabels = () => range.change.disconnect(fit);
+        }
+        fit();
+        """,
+    )
+    for name in ("inner_width", "inner_height", "x_range"):
+        diagram.js_on_change(name, fit_labels)
     source.js_on_change("data", fit_labels)
     diagram.js_on_event(
         MouseMove,

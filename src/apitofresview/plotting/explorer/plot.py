@@ -7,7 +7,7 @@ from textwrap import fill
 from html import escape
 
 import polars as pl
-from bokeh.events import MouseMove, Pan, PanEnd, PanStart
+from bokeh.events import MouseEnter, MouseMove
 from bokeh.core.property.descriptors import UnsetValueError
 from bokeh.models import (
     ColumnDataSource,
@@ -170,11 +170,9 @@ def _schematic_plot(shared_x, drag_bridge, *, live):
     common = (
         ON_FRAME
         + """
-        const data = source.data;
-        const bounds = data.right.slice(0, 6);
-        const span = plot.x_range.end - plot.x_range.start;
-        const units = span / Math.max(plot.inner_width, 1);
-        const min = units * 5;
+        function unitsPerPixel() {
+            return (plot.x_range.end - plot.x_range.start) / Math.max(plot.inner_width, 1);
+        }
         const instrument = [1, 2, 3, 4, 5];
         const secondChamber = [3, 4, 5];
         // Each boundary exchanges width within its containing section.
@@ -186,7 +184,9 @@ def _schematic_plot(shared_x, drag_bridge, *, live):
             [instrument, [6]],
         ];
         function hit(x) {
-            let best = -1, distance = units * 10;
+            const data = source.data;
+            const bounds = data.right.slice(0, 6);
+            let best = -1, distance = unitsPerPixel() * 10;
             for (let i = 0; i < bounds.length; i++) {
                 if ((i === 0 && !data.alpha[0]) || (i === 5 && !data.alpha[6])) continue;
                 const d = Math.abs(bounds[i] - x);
@@ -196,6 +196,7 @@ def _schematic_plot(shared_x, drag_bridge, *, live):
         }
         function labelsFit() {
             if (!(plot.inner_width > 0)) return;
+            const units = unitsPerPixel();
             if (!source.explorerLabelWidths) {
                 const context = document.createElement('canvas').getContext('2d');
                 context.font = '9px sans-serif';
@@ -213,7 +214,7 @@ def _schematic_plot(shared_x, drag_bridge, *, live):
                 labels[i].text = fullWidths[i] <= room ? full[i] : shortWidths[i] <= room ? short[i] : '';
             }
         }
-        function resizeGroup(widths, indices, change) {
+        function resizeGroup(widths, indices, change, min) {
             if (Math.abs(change) < 1e-12) return;
             if (change > 0) {
                 const total = indices.reduce((sum, i) => sum + widths[i], 0);
@@ -237,15 +238,14 @@ def _schematic_plot(shared_x, drag_bridge, *, live):
                 active = active.filter(i => !limited.includes(i));
             }
         }
-        function preview(x) {
-            const drag = source._explorerDrag;
-            if (drag == null) return;
+        function preview(drag, dx) {
+            const min = drag.units * 5;
             const widths = drag.widths.slice();
             const [left, right] = groups[drag.index];
             const slack = indices => indices.reduce((sum, i) => sum + widths[i] - min, 0);
-            const delta = Math.max(-slack(left), Math.min(slack(right), x - drag.x));
-            resizeGroup(widths, left, delta);
-            resizeGroup(widths, right, -delta);
+            const delta = Math.max(-slack(left), Math.min(slack(right), dx * drag.units));
+            resizeGroup(widths, left, delta, min);
+            resizeGroup(widths, right, -delta, min);
             if (drag.current?.every((value, i) => value === widths[i])) return;
             let edge = drag.start;
             const lefts = [], rights = [];
@@ -272,49 +272,48 @@ def _schematic_plot(shared_x, drag_bridge, *, live):
         ),
     )
     diagram.js_on_event(
-        PanStart,
+        MouseEnter,
         CustomJS(
             args=args,
             code=common
             + """
-        const index = hit(cb_obj.x);
-        if (index >= 0) source._explorerDrag = {
-            index, x: cb_obj.x, sx: cb_obj.sx, start: data.left[0],
-            widths: data.right.map((right, i) => right - data.left[i]),
+        // Bokeh stops emitting pan events after a long press. Track the
+        // captured pointer directly, including releases outside the plot.
+        const view = Bokeh.index.find_one(plot);
+        const el = view.canvas_view.events_el;
+        el.onpointerdown = down => {
+            if (!down.isPrimary || down.button !== 0) return;
+            const sx = down.clientX - el.getBoundingClientRect().left;
+            const index = hit(view.frame.x_scale.invert(sx));
+            if (index < 0) return;
+            const data = source.data;
+            const widths = data.right.map((right, i) => right - data.left[i]);
+            const drag = {index, widths, start: data.left[0], units: unitsPerPixel()};
+            const controller = new AbortController();
+            const {signal} = controller;
+            el.setPointerCapture(down.pointerId);
+            el.addEventListener('pointermove', event => {
+                if (event.pointerId !== down.pointerId) return;
+                drag.dx = event.clientX - down.clientX;
+                onFrame(drag, 'frame', () => {
+                    if (!signal.aborted) preview(drag, drag.dx);
+                });
+            }, {signal});
+            el.addEventListener('pointerup', event => {
+                if (event.pointerId !== down.pointerId) return;
+                controller.abort();
+                const dx = event.clientX - down.clientX;
+                if (!dx && !drag.current) return;
+                preview(drag, dx);
+                if (drag.current.some((value, i) => Math.abs(value - widths[i]) > 1e-10))
+                    bridge.text = JSON.stringify(drag.current);
+            }, {signal});
+            el.addEventListener('lostpointercapture', event => {
+                if (event.pointerId !== down.pointerId) return;
+                controller.abort();
+                if (drag.current) preview(drag, 0);
+            }, {signal});
         };
-    """,
-        ),
-    )
-    diagram.js_on_event(
-        Pan,
-        CustomJS(
-            args=args,
-            code=common
-            + """
-        const drag = source._explorerDrag;
-        if (drag) {
-            drag.sxLatest = cb_obj.sx;
-            onFrame(source, 'explorerDragFrame', () => {
-                if (source._explorerDrag === drag)
-                    preview(drag.x + (drag.sxLatest - drag.sx) * units);
-            });
-        }
-        """,
-        ),
-    )
-    diagram.js_on_event(
-        PanEnd,
-        CustomJS(
-            args=args,
-            code=common
-            + """
-        if (source._explorerDrag) preview(source._explorerDrag.x + (cb_obj.sx - source._explorerDrag.sx) * units);
-        if (source._explorerDrag != null) {
-            const {current, widths} = source._explorerDrag;
-            if (current.some((value, i) => Math.abs(value - widths[i]) > 1e-10))
-                bridge.text = JSON.stringify(current);
-            source._explorerDrag = null;
-        }
     """,
         ),
     )
@@ -343,9 +342,12 @@ def _schematic_plot(shared_x, drag_bridge, *, live):
             top=[0.88, 0.88, 0.88, 0.88, 0.804, 0.88, 0.88],
         )
         data["name"] = ["Initial", *data["name"], "Escaped"]
+        # Bokeh resends these unsynced coordinates when the schematic returns.
+        for label, (left, right), text in zip(labels, slots, full, strict=True):
+            label.x = (left + right) / 2
+            if not live:
+                label.text = text
         if not live:
-            for label, (left, right), text in zip(labels, slots, full, strict=True):
-                label.update(x=(left + right) / 2, text=text)
             labels[0].text = full[0] if initial else ""
             labels[-1].text = full[-1] if escaped else ""
         if source.data != data:

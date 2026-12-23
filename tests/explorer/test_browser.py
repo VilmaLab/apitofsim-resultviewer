@@ -706,6 +706,28 @@ def test_gas_rate_alignment_and_repeat_selection(
         )
 
 
+def test_schematic_labels_after_elapsed_time(page, explorer_server):
+    page.goto(explorer_server)
+    coordinate = page.get_by_label("X coordinate")
+    sizing = page.get_by_label("Sizing")
+    expect(sizing).to_be_visible()
+    coordinate.select_option(label="Elapsed time (s)")
+    expect(sizing).to_be_hidden()
+    coordinate.select_option(label="Schematic")
+    expect(sizing).to_be_visible()
+    page.wait_for_function(
+        """() => {
+        const plot = Bokeh.documents[0].get_model_by_name('schematic');
+        if (!plot || !Bokeh.index.find_one(plot)?.el.isConnected) return false;
+        const {left, right} = plot.renderers[0].data_source.data;
+        const labels = plot.center.filter(item => item.type === 'Label');
+        return labels.length === left.length && labels.every((label, i) =>
+            label.text && Math.abs(label.x - (left[i] + right[i]) / 2) < 1e-8);
+    }""",
+        timeout=3000,
+    )
+
+
 def test_schematic_edges_drag_and_update_events(page, explorer_server):
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(explorer_server)
@@ -726,7 +748,7 @@ def test_schematic_edges_drag_and_update_events(page, explorer_server):
             return [plot.x_range.start, plot.x_range.end];
         }""")
 
-    def drag(boundary, pixels=None):
+    def drag(boundary, pixels=None, *, hold=False):
         point = page.evaluate(
             """([boundary, pixels]) => {
             const doc = Bokeh.documents[0];
@@ -743,7 +765,22 @@ def test_schematic_edges_drag_and_update_events(page, explorer_server):
         )
         page.mouse.move(point["x"], point["y"])
         page.mouse.down()
+        if hold:
+            page.wait_for_timeout(500)  # Beyond Bokeh's 300 ms long-press threshold.
         page.mouse.move(point["end"], point["y"])
+        if hold:
+            page.wait_for_function(
+                """({id, boundary, end}) => {
+                    const plot = Bokeh.documents[0].get_model_by_id(id);
+                    const view = Bokeh.index.find_one(plot);
+                    const edge = plot.renderers[0].data_source.data.right[boundary];
+                    const x = view.canvas_view.events_el.getBoundingClientRect().left +
+                        view.frame.x_scale.compute(edge);
+                    return Math.abs(x - end) < 1;
+                }""",
+                arg={**point, "boundary": boundary},
+                timeout=2000,
+            )
         page.mouse.up()
         expect(page.get_by_label("Sizing")).to_have_value("Custom")
         # The client preview keeps the old range and can move the entrance.
@@ -781,7 +818,7 @@ def test_schematic_edges_drag_and_update_events(page, explorer_server):
     assert x_range() == pytest.approx(original_range)
     assert widths() == pytest.approx(before)
 
-    drag(0, 25)
+    drag(0, 25, hold=True)
     after = widths()
     assert after[0] > before[0]
     assert all(after[i] < before[i] for i in range(1, 6))

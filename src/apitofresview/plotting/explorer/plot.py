@@ -342,9 +342,12 @@ def _schematic_plot(shared_x, drag_bridge, *, live):
             top=[0.88, 0.88, 0.88, 0.88, 0.804, 0.88, 0.88],
         )
         data["name"] = ["Initial", *data["name"], "Escaped"]
+        # Bokeh resends these unsynced coordinates when the schematic returns.
+        for label, (left, right), text in zip(labels, slots, full, strict=True):
+            label.x = (left + right) / 2
+            if not live:
+                label.text = text
         if not live:
-            for label, (left, right), text in zip(labels, slots, full, strict=True):
-                label.update(x=(left + right) / 2, text=text)
             labels[0].text = full[0] if initial else ""
             labels[-1].text = full[-1] if escaped else ""
         if source.data != data:

@@ -706,6 +706,28 @@ def test_gas_rate_alignment_and_repeat_selection(
         )
 
 
+def test_schematic_labels_after_elapsed_time(page, explorer_server):
+    page.goto(explorer_server)
+    coordinate = page.get_by_label("X coordinate")
+    sizing = page.get_by_label("Sizing")
+    expect(sizing).to_be_visible()
+    coordinate.select_option(label="Elapsed time (s)")
+    expect(sizing).to_be_hidden()
+    coordinate.select_option(label="Schematic")
+    expect(sizing).to_be_visible()
+    page.wait_for_function(
+        """() => {
+        const plot = Bokeh.documents[0].get_model_by_name('schematic');
+        if (!plot || !Bokeh.index.find_one(plot)?.el.isConnected) return false;
+        const {left, right} = plot.renderers[0].data_source.data;
+        const labels = plot.center.filter(item => item.type === 'Label');
+        return labels.length === left.length && labels.every((label, i) =>
+            label.text && Math.abs(label.x - (left[i] + right[i]) / 2) < 1e-8);
+    }""",
+        timeout=3000,
+    )
+
+
 def test_schematic_edges_drag_and_update_events(page, explorer_server):
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(explorer_server)

@@ -42,7 +42,6 @@ class Controls:
     quality: Div
     fate: CheckboxGroup
     fate_facets: CheckboxGroup
-    separate_rejected: CheckboxGroup
     group_fragmentations: CheckboxGroup
     group_escapes: CheckboxGroup
     distinguish_escapees: CheckboxGroup
@@ -143,7 +142,6 @@ def create_controls(
 
     fate_facets = checkbox("Facet pathways", pathway_mode)
     fate_facets.visible = not pathway_mode
-    separate_rejected = checkbox("Separate rejected collisions")
     group_fragmentations = checkbox("Group fragmentations", True)
     group_fragmentations.visible = not pathway_mode
     group_escapes = checkbox("Group escapes", True)
@@ -159,7 +157,7 @@ def create_controls(
             kind: checkbox("Initial" if kind == "init" else kind.title(), True)
             for kind in EVENT_TYPES
         }
-        | {"rejected_collision": checkbox("Rejected collisions", True)}
+        | {"rejected_collision": checkbox("Rejected collision")}
         | {name: checkbox(name, True) for name in fragmentation_names}
         | {key: checkbox(label, True) for key, label in (escape_options or {}).items()}
     )
@@ -350,7 +348,6 @@ def create_controls(
                 x_markers,
                 group_fragmentations,
                 group_escapes,
-                separate_rejected,
                 own_zones,
                 spread_x,
                 group("Events", event_controls),
@@ -548,7 +545,6 @@ def create_controls(
         group_fragmentations=group_fragmentations,
         group_escapes=group_escapes,
         distinguish_escapees=distinguish_escapees,
-        separate_rejected=separate_rejected,
         own_zones=own_zones,
         spread_x=spread_x,
         event_options=event_options,

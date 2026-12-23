@@ -1010,9 +1010,8 @@ def test_paired_collision_rows_and_split_controls(monkeypatch, page):
     with serve_explorer(monkeypatch, collision_cohort()) as url:
         page.set_viewport_size({"width": 1280, "height": 900})
         page.goto(url)
-        page.get_by_text("Separate rejected collisions", exact=True).click()
-        expect(page.get_by_text("Accepted collisions", exact=True)).to_be_visible()
-        expect(page.get_by_text("Rejected collisions", exact=True)).to_be_visible()
+        expect(page.get_by_text("Collision", exact=True)).to_be_visible()
+        expect(page.get_by_text("Rejected collision", exact=True)).to_be_visible()
         page.wait_for_function("""() => {
             const plot = Bokeh.documents[0].get_model_by_name('explorer_plots').children.find(p => p.name === 'events');
             const source = plot?.renderers.find(r => r.data_source?.data.id?.includes(1))?.data_source;
@@ -1022,7 +1021,8 @@ def test_paired_collision_rows_and_split_controls(monkeypatch, page):
         }""")
         before = page.locator("#event-1")
         after = page.locator("#event-2")
-        expect(before.locator('td[rowspan="2"]')).to_have_count(7)
+        expect(before.locator('td[rowspan="2"]')).to_have_count(6)
+        expect(page.locator("#event-3 td").first).to_have_text("rejected collision")
         # Event names must stay on one line even when the numeric table scrolls.
         assert (
             before.locator("td").first.evaluate("""cell => {
@@ -1057,10 +1057,10 @@ def test_paired_collision_rows_and_split_controls(monkeypatch, page):
         page.get_by_role("button", name="Inspect event #3", exact=True).click()
         expect(before).to_have_attribute("style", "background:white")
         expect(before.locator('td[rowspan="2"][style]')).to_have_count(0)
-        page.get_by_text("Rejected collisions", exact=True).click()
+        page.get_by_text("Rejected collision", exact=True).click()
         page.wait_for_function("""() => {
             const plot = Bokeh.documents[0].get_model_by_name('explorer_plots').children.find(p => p.name === 'events');
-            return !plot.renderers.some(r => r.data_source?.data.id?.includes(3));
+            return plot.renderers.some(r => r.data_source?.data.id?.includes(3));
         }""")
         expect(page.locator("#event-3")).to_have_count(1)
 

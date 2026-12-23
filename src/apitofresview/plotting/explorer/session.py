@@ -261,7 +261,6 @@ def build_document(
         "grouped": True,
         "grouped_escapes": True,
         "escape_keys": escapes.keys(),
-        "separated": False,
         "plot_event": None,
         "hidden_collision": None,
         "auto_cdf": False,
@@ -741,7 +740,7 @@ def build_document(
             collision_notice += (
                 "Use the realizations pager to view no more than "
                 f"{collision_realizations:,} realization{'s' if collision_realizations != 1 else ''} "
-                "in total to enable the collision checkbox."
+                "in total to show collisions across the selection."
                 if collision_realizations
                 else "Use the realizations pager to select histories with fewer collisions; "
                 "a single realization can exceed the limit."
@@ -814,15 +813,6 @@ def build_document(
                         ui.event_options["escape"].active
                     )
             state["grouped_escapes"] = grouped_escapes
-        separated = enabled(ui.separate_rejected)
-        if separated and not state["separated"]:
-            ui.event_options["rejected_collision"].active = list(
-                ui.event_options["collision"].active
-            )
-        state["separated"] = separated
-        ui.event_options["collision"].labels = [
-            "Accepted collisions" if separated else "Collision"
-        ]
         selected_fates = (
             set(chosen["fate"])
             if pathway_mode
@@ -834,14 +824,16 @@ def build_document(
             else realizations.filter(pl.col("fate").is_in(selected_fates))
         )
         available_events = events_for(events, available_members)
+        available_types = set(
+            available_events.select(event_type(available_events).unique()).to_series()
+        )
         kinds = [
             "init",
             "collision",
+            "rejected_collision",
             *(["fragmentation"] if grouped else fragmentation_names),
             *(["escape"] if grouped_escapes else escape_keys),
         ]
-        if separated:
-            kinds.insert(kinds.index("collision") + 1, "rejected_collision")
         event_colors = {
             kind: COLORS[kind]
             if kind in COLORS
@@ -866,31 +858,15 @@ def build_document(
                 available = not available_events.filter(
                     pl.col(column_name) == kind
                 ).is_empty()
-            elif kind in ("collision", "rejected_collision"):
-                rejected = (
-                    pl.col("accepted").eq(False).fill_null(False)
-                    if "accepted" in available_events.columns
-                    else pl.lit(False)
+            elif sparse and kind in COLLISION_GROUPS:
+                rejected = available_members["rejected_collisions"].sum()
+                available = (
+                    rejected > 0
+                    if kind == "rejected_collision"
+                    else available_members["collisions"].sum() > rejected
                 )
-                matches = pl.col("type") == "collision"
-                if kind == "rejected_collision":
-                    matches &= rejected
-                elif separated:
-                    matches &= ~rejected
-                if sparse:
-                    rejected_count = available_members["rejected_collisions"].sum()
-                    count = available_members["collisions"].sum()
-                    if kind == "rejected_collision":
-                        count = rejected_count
-                    elif separated:
-                        count -= rejected_count
-                    available = count > 0
-                else:
-                    available = not available_events.filter(matches).is_empty()
-            elif kind in EVENT_TYPES:
-                available = not available_events.filter(
-                    pl.col("type") == kind
-                ).is_empty()
+            elif kind in EVENT_TYPES or kind == "rejected_collision":
+                available = kind in available_types
             else:
                 available = (
                     pathway_mode
@@ -976,20 +952,18 @@ def build_document(
                 + CHECKBOX_CSS
             )
 
-    def group_events(frame, grouped):
-        rejected = (
-            pl.col("accepted").eq(False).fill_null(False)
-            if "accepted" in frame.columns
-            else pl.lit(False)
-        )
-        return frame.with_columns(
-            pl.when(
-                pl.lit(enabled(ui.separate_rejected))
-                & (pl.col("type") == "collision")
-                & rejected
-            )
+    def event_type(frame):
+        if "accepted" not in frame.columns:
+            return pl.col("type")
+        return (
+            pl.when((pl.col("type") == "collision") & pl.col("accepted").eq(False))
             .then(pl.lit("rejected_collision"))
-            .when(pl.col("type") == "fragmentation")
+            .otherwise(pl.col("type"))
+        )
+
+    def group_events(frame, grouped):
+        return frame.with_columns(
+            pl.when(pl.col("type") == "fragmentation")
             .then(pl.lit("fragmentation") if grouped else pl.col("event_pathway"))
             .when(pl.col("type") == "escape")
             .then(
@@ -1001,7 +975,7 @@ def build_document(
                     else "escape_daughter"
                 )
             )
-            .otherwise(pl.col("type"))
+            .otherwise(event_type(frame))
             .alias("event_group"),
             pl.col(
                 "escape_route"
@@ -1042,7 +1016,6 @@ def build_document(
             cohort_key,
             grouped,
             state["grouped_escapes"],
-            state["separated"],
             enabled(ui.distinguish_escapees),
         )
         mapped_regions = coordinate_regions(
@@ -1709,7 +1682,6 @@ def build_document(
         (ui.fate_facets, "active"),
         (ui.group_fragmentations, "active"),
         (ui.group_escapes, "active"),
-        (ui.separate_rejected, "active"),
         (ui.own_zones, "active"),
         (ui.mode, "value"),
         (ui.layout, "value"),

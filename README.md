@@ -2,9 +2,7 @@
 
 Read-only web viewer for APi-ToF simulation results.
 
-🤖 LLM generated.
-
-Cluster labels use their input names by default. When the database contains constituent structures, choose **Constituent formula** under **Cluster labels** in the top bar to show formulas in selectors and plots. Report tables always show the original view columns and values. Clusters without a constituent structure keep their input names. The page URL records the selected mode. Changing it in the Explorer reloads the same experiment and cluster and resets the plot controls.
+🤖 This README contains LLM generated text 🤖
 
 ## Installing
 
@@ -59,7 +57,7 @@ also work for runs without recordings.
 | `--debug`         | Show tracebacks in the browser                        |
 
 <details>
-<summary>Embedding the Explorer</summary>
+<summary>Embedding</summary>
 
 Pass an `apitofsim.workflow.db.ExperimentDatabase` opened with `readonly=True`.
 When wrapping an attached DuckDB connection, pass the result directory's
@@ -127,62 +125,6 @@ Stable region classes are `.explorer-bokeh-frame`, `.explorer-controls`,
 `.explorer-center`, `.explorer-plots`, and `.explorer-details`; some are inside
 Bokeh shadow roots.
 
-</details>
-
-## Cluster-tree exploration
-
-The Explorer uses apitofsim 0.27's persisted execution trees. Expand branches to
-select outcome leaves independently; parent checkboxes select their whole
-subtree. Folding preserves selection, and facets show complete histories.
-Routes reaching the same species remain separate. Facets show charged daughters;
-hover to see the full pathway. Escape repeats the current daughter. Unobserved
-branches are hidden by default; enable **Show empty pathways** beneath the
-tree to reveal them. These branches do not consume pathway colors.
-
-Escape colors follow the final charged daughter, starting at green. When recorded
-routes share a daughter, **Distinguish identical escapees by pathway** enables
-separate route colors while retaining existing daughter colors where possible.
-**Group escapes**, available in cluster-tree mode, groups their realization markers
-by default. Individual
-fragmentation and escape event checkboxes also filter cumulative and bar counts
-without changing the selected-realization denominator.
-
-Regional bars count every recorded fragmentation per selected realization, so
-they can exceed one. The cumulative plot counts first-level fragmentations and
-escapes by default. Click the cumulative icon beside a branch to count that
-node's immediate outcomes instead; the denominator remains all selected
-histories in the facet. Fragmentation details show → charged daughter, with the
-full pathway on hover. Before/after rows share time and position, while energy
-and motion remain independently inspectable. Gas collision rates follow the
-selected state's species. Interrupted histories remain incomplete.
-
-**Fragmentation rate** pools energy samples and shows all simulated pathways
-across the tree by default. Enable **Facet by history** to see each route's
-energy distribution and outgoing curves together. The blue histogram follows
-the selected realization through the tree. The energy marker and rate readouts
-appear in the facet for the inspected event. Use the pathway count button to
-select curves independently of the main tree. A pathway shared by multiple
-routes has one selection across those routes.
-
-Enable **Species populations** under **Views** to see charged ions per selected
-realization. Each facet uses its own selected cohort as the denominator. A
-continuing split tracks the persisted simulated daughter. A terminal split adds
-each charged product, so the total can exceed one ion per realization. The
-same species keeps its band across the initial zone, chambers, and escape.
-Escaped ions and terminal products carry forward through the end of the plot.
-Missing or interrupted histories contribute only where a species can be
-resolved. The species legend uses stable colors across facets and display
-options, borrowing pathway colors where possible.
-
-Population plots follow the selected X coordinate. Time uses recorded event
-times. For axial distance and schematic coordinates, a state change uses the
-furthest recorded axial position reached so far, so backtracking cannot
-reverse the order of changes. The population view uses complete selected
-histories and is independent of event checkboxes and cumulative subtree scope.
-
-<details>
-<summary>Development, building, and tests</summary>
-
 ## Embedding the standalone spectrogram
 
 The Bokeh spectrogram runs in the browser without a Bokeh server session.
@@ -239,6 +181,11 @@ preserves the order of Bokeh model definitions.
 - Listen for `spectrogram-ready` after embedding. Permanently labelled plots adjust the
   mass range and reserve extra space above the 0–1 intensity axis as needed.
   The toolbar provides fullscreen and save.
+
+</details>
+
+<details>
+<summary>Development, building, and tests</summary>
 
 ## Developing
 
